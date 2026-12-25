@@ -1,18 +1,20 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="PluralsCandidate">
     <string name="launch_name_meta">Clash Meta</string>
-    <string name="launch_name_alpha">Clash Meta Alpha</string>
+    <string name="launch_name_alpha">小吉加速</string>
     <string name="application_name_meta">Clash Meta for Android</string>
-    <string name="application_name_alpha">Clash Meta for Android Alpha</string>
+    <string name="application_name_alpha">小吉加速</string>
 
-    <string name="stopped">Stopped</string>
-    <string name="tap_to_start">Tap to start</string>
-    <string name="running">Running</string>
+    <string name="stopped">Not connected</string>
+    <string name="tap_to_start">Tap to connect</string>
+    <string name="format_stopped_status">Tap to connect · %1$s</string>
+    <string name="format_running_status">%1$s forwarded · %2$s</string>
+    <string name="running">Connected</string>
     <string name="format_traffic_forwarded">%s Forwarded</string>
 
     <string name="proxy">Proxy</string>
-    <string name="direct_mode">Direct Mode</string>
-    <string name="rule_mode">Rule Mode</string>
-    <string name="global_mode">Global Mode</string>
+    <string name="direct_mode">Direct (no proxy)</string>
+    <string name="rule_mode">Rule (smart routing)</string>
+    <string name="global_mode">Global (all via node)</string>
     <string name="proxy_empty_tips">No groups can be displayed</string>
 
     <string name="profiles">Profiles</string>
