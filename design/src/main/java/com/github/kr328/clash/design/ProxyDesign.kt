@@ -200,6 +200,27 @@ class ProxyDesign(
         }
     }
 
+    /** 干净度检测进度条（百分比实时更新），复用横幅区，不遮列表第一排（头部高度动态留白）。 */
+    suspend fun showCleanProgress(text: String) {
+        withContext(Dispatchers.Main) {
+            binding.offlineBannerView.text = text
+            binding.offlineBannerView.visibility = View.VISIBLE
+            binding.offlineBannerView.isClickable = false
+            binding.offlineBannerView.setOnClickListener(null)
+        }
+    }
+
+    suspend fun hideCleanProgress(restoreText: String?) {
+        withContext(Dispatchers.Main) {
+            if (restoreText == null) {
+                binding.offlineBannerView.visibility = View.GONE
+            } else {
+                binding.offlineBannerView.text = restoreText
+                binding.offlineBannerView.visibility = View.VISIBLE
+            }
+        }
+    }
+
     suspend fun showModeSwitchTips() {
         withContext(Dispatchers.Main) {
             Toast.makeText(context, R.string.mode_switch_tips, Toast.LENGTH_LONG).show()

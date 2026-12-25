@@ -323,7 +323,7 @@ data class CleanInfo(
             else -> "偏脏"
         }
         val d = if (date.length >= 10) date.substring(5) else date
-        return "$kind·$level$score · ${d}检测"
+        return "$kind·$level${score}% · ${d}检测"
     }
 }
 

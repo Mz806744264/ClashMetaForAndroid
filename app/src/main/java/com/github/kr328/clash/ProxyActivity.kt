@@ -746,31 +746,48 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                 val ordered = (listOrder.filter { it in servers } +
                                     servers.keys.filter { it !in listOrder })
                                     .sortedBy { if (it in cache0) 1 else 0 }
-                                val batch = ordered.take(60)
+                                val batch = ordered.take(120)
                                     .map { it to servers.getValue(it) }
-                                design.showToast(
-                                    "开始检测 ${batch.size} 个节点干净度，限速分批约需 ${batch.size * 3 / 2} 秒，期间可正常用",
-                                    ToastDuration.Long
+                                val total = batch.size
+                                design.showCleanProgress(
+                                    "干净度检测中 0%（0/$total），限速约需 ${total * 3 / 2} 秒，期间可正常用"
                                 )
                                 val cache = v2.cleanCache().toMutableMap()
                                 var okCount = 0
-                                withContext(Dispatchers.IO) {
-                                    for ((node, server) in batch) {
-                                        try {
-                                            val info = fetchCleanliness(server)
-                                            if (info != null) {
-                                                cache[node] = info
-                                                okCount++
-                                            }
-                                        } catch (e: Exception) {
-                                            // 查不到标未检测，不编分
+                                var done = 0
+                                for ((node, server) in batch) {
+                                    try {
+                                        val info = withContext(Dispatchers.IO) {
+                                            fetchCleanliness(server)
                                         }
-                                        delay(1400)
+                                        if (info != null) {
+                                            cache[node] = info
+                                            okCount++
+                                        }
+                                    } catch (e: Exception) {
+                                        // 查不到标未检测，不编分
                                     }
+                                    done++
+                                    val percent = if (total == 0) 100 else done * 100 / total
+                                    design.showCleanProgress(
+                                        "干净度检测中 $percent%（$done/$total），成功 $okCount 个"
+                                    )
+                                    if (done < total) delay(1400)
                                 }
                                 v2.saveCleanCache(cache)
+                                design.hideCleanProgress(
+                                    if (offline)
+                                        "未启动，仅查看和选节点，点选已保存、启动后生效；测速需启动后" +
+                                            if (aggregate.isNotEmpty())
+                                                " · 全部配置共 ${aggregate.map { it.title }.toSet().size} 个节点"
+                                            else ""
+                                    else null
+                                )
                                 design.showToast(
-                                    "干净度检测完成：成功 $okCount/${batch.size}，已缓存本地，列表打开不联网",
+                                    "干净度检测完成 100%：成功 $okCount/$total" +
+                                        if (ordered.size > total)
+                                            "，还有 ${ordered.size - total} 个再点一次检测"
+                                        else "，已缓存本地，列表打开不联网",
                                     ToastDuration.Long
                                 )
                                 design.requests.trySend(ProxyDesign.Request.ReloadAll)
