@@ -9,24 +9,76 @@ import com.github.kr328.clash.design.model.Region
 import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.service.data.Selection
 import com.github.kr328.clash.service.data.SelectionDao
+import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.service.util.importedDir
 import com.github.kr328.clash.util.parseOfflineProxies
 import com.github.kr328.clash.util.withClash
 import com.github.kr328.clash.util.withProfile
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import java.util.UUID
 
 class ProxyActivity : BaseActivity<ProxyDesign>() {
+    companion object {
+        private const val ALL_PROFILES_TAB = "全部订阅"
+        private const val ALL_PROFILES_FILTER = "全部配置"
+        private const val SEP = "\u0001"
+    }
+
     override suspend fun main() {
-        // 未启动代理时走离线模式：解析本地配置列节点，点选写入 Selection 存储，启动时自动生效
         val offline = !clashRunning
-        val activeProfile = if (offline) withProfile { queryActive() } else null
+        val allProfiles = try {
+            withProfile { queryAll() }
+        } catch (e: Exception) {
+            emptyList()
+        }
+        val activeProfile = allProfiles.firstOrNull { it.active }
+            ?: if (offline) withProfile { queryActive() } else null
+
+        // 聚合所有已保存配置的节点（后台解析，只取名称/类型/分组，坏配置跳过）
+        val badProfiles = mutableListOf<String>()
+        val aggregate = withContext(Dispatchers.IO) {
+            val entries = mutableListOf<Proxy>()
+            for (profile in allProfiles.filter { it.imported }) {
+                val data = parseOfflineProxies(
+                    importedDir.resolve(profile.uuid.toString()).resolve("config.yaml")
+                )
+                if (data == null) {
+                    badProfiles.add(profile.name)
+                    continue
+                }
+                val selectorGroups = data.groups.filter {
+                    it.type.equals("select", ignoreCase = true)
+                }
+                val useGroups = selectorGroups.ifEmpty { data.groups }
+                for (group in useGroups) {
+                    for (member in group.members) {
+                        val type = data.proxyTypes[member]
+                            ?: if (member in listOf("DIRECT", "REJECT")) "内置" else "分组"
+                        entries.add(
+                            Proxy(
+                                name = listOf(profile.uuid.toString(), group.name, member)
+                                    .joinToString(SEP),
+                                title = "${profile.name} · $member",
+                                subtitle = "${group.name} · $type",
+                                type = type,
+                                delay = 0,
+                                isGroup = false
+                            )
+                        )
+                    }
+                }
+            }
+            entries
+        }
+        val profileNameByUuid = allProfiles.associate { it.uuid.toString() to it.name }
+
         val offlineData = if (offline && activeProfile != null) {
             withContext(Dispatchers.IO) {
                 parseOfflineProxies(
@@ -45,44 +97,93 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
             }
         } else emptyMap()
 
-        val mode = if (offline) null else withClash { queryOverride(Clash.OverrideSlot.Session).mode }
-        val names = if (offline) {
+        val mode = if (offline) null
+        else withClash { queryOverride(Clash.OverrideSlot.Session).mode }
+        val baseNames = if (offline) {
             offlineData?.groups?.map { it.name } ?: emptyList()
         } else {
             withClash { queryProxyGroupNames(uiStore.proxyExcludeNotSelectable) }
         }
+        val names = if (aggregate.isNotEmpty()) listOf(ALL_PROFILES_TAB) + baseNames else baseNames
+        val offset = names.size - baseNames.size
         val states = List(names.size) { idx ->
             ProxyState(savedSelections[names[idx]] ?: "?")
+        }
+        // 聚合页当前选中标记：离线时按已保存选择定位
+        if (offset > 0 && activeProfile != null && savedSelections.isNotEmpty()) {
+            val current = aggregate.firstOrNull { entry ->
+                val parts = entry.name.split(SEP)
+                parts.size == 3 && parts[0] == activeProfile.uuid.toString() &&
+                    savedSelections[parts[1]] == parts[2]
+            }
+            if (current != null) states[0].now = current.name
         }
         val unorderedStates = names.indices.map { names[it] to states[it] }.toMap()
         val reloadLock = Semaphore(10)
         var regionFilter = uiStore.proxyRegionFilter
+        var profileFilter = ALL_PROFILES_FILTER
         val fullProxies = arrayOfNulls<List<Proxy>>(names.size)
         val selectableFlags = BooleanArray(names.size)
 
-        val design = ProxyDesign(
-            this,
-            mode,
-            names,
-            uiStore
-        )
+        fun profileOf(proxy: Proxy, index: Int): String {
+            return if (offset > 0 && index == 0) {
+                profileNameByUuid[proxy.name.substringBefore(SEP)] ?: ""
+            } else {
+                activeProfile?.name ?: ""
+            }
+        }
 
+        fun visible(proxy: Proxy, index: Int): Boolean {
+            val regionOk = Region.matches(proxy.title, regionFilter) ||
+                Region.matches(proxy.name, regionFilter)
+            val profileOk = profileFilter == ALL_PROFILES_FILTER ||
+                profileOf(proxy, index) == profileFilter
+            return regionOk && profileOk
+        }
+
+        val design = ProxyDesign(this, mode, names, uiStore)
         setContentDesign(design)
 
-        if (offline && offlineData != null) {
+        if (offline) {
+            val total = aggregate.map { it.title }.toSet().size
             design.showOfflineBanner(
-                "未启动，仅查看和选节点，点选已保存、启动后生效；测速需启动后 · 共 ${offlineData.totalProxies} 个节点"
+                "未启动，仅查看和选节点，点选已保存、启动后生效；测速需启动后" +
+                    if (total > 0) " · 全部配置共 $total 个节点" else ""
+            )
+        }
+        if (badProfiles.isNotEmpty()) {
+            design.showToast(
+                "这些配置读不到节点，已跳过：${badProfiles.joinToString("、")}",
+                ToastDuration.Long
             )
         }
 
-        if (offline && offlineData != null) {
-            val allNames = offlineData.groups.flatMap { it.members }.toSet()
-            design.setRegionFilter(Region.counts(allNames), regionFilter)
+        suspend fun refreshChips() {
+            val nodeNames = aggregate.map { it.title.substringAfter(" · ") }.toSet()
+                .ifEmpty {
+                    fullProxies.filterNotNull()
+                        .flatMap { list -> list.map { it.name } }.toSet()
+                }
+            if (nodeNames.isNotEmpty()) {
+                design.setRegionFilter(Region.counts(nodeNames), regionFilter)
+            }
+            if (allProfiles.isNotEmpty()) {
+                val counts = mutableListOf<Pair<String, Int>>()
+                counts.add(ALL_PROFILES_FILTER to aggregate.size)
+                for (profile in allProfiles.filter { it.imported }) {
+                    val count = aggregate.count {
+                        it.name.substringBefore(SEP) == profile.uuid.toString()
+                    }
+                    counts.add(profile.name to count)
+                }
+                design.setProfileFilter(counts, profileFilter)
+            }
         }
+        refreshChips()
 
         design.requests.send(ProxyDesign.Request.ReloadAll)
 
-        // 自动换：仅代理页打开且运行中，每 60 秒健康检查一次，当前节点连续失败 2 次才换同地区最快节点，切换后冷却 5 分钟
+        // 自动换：仅代理页打开且运行中，每 60 秒健康检查，当前节点连续失败 2 次换同地区最快，冷却 5 分钟
         if (!offline) {
             launch {
                 val failCounts = mutableMapOf<Int, Int>()
@@ -91,13 +192,17 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                 while (isActive && clashRunning) {
                     try {
                         for (idx in names.indices) {
+                            if (offset > 0 && idx == 0) continue
                             if (!selectableFlags[idx]) continue
                             withClash { healthCheck(names[idx]) }
-                            val group = withClash { queryProxyGroup(names[idx], uiStore.proxySort) }
+                            val group = withClash {
+                                queryProxyGroup(names[idx], uiStore.proxySort)
+                            }
                             fullProxies[idx] = group.proxies
                             states[idx].now = group.now
                             val current = group.proxies.firstOrNull { it.name == group.now }
-                            val failed = current == null || current.delay <= 0 || current.delay > 10_000
+                            val failed = current == null || current.delay <= 0 ||
+                                current.delay > 10_000
                             if (!failed) {
                                 failCounts[idx] = 0
                                 continue
@@ -112,7 +217,9 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                     .filter { it.delay in 1..10_000 }
                                     .minByOrNull { it.delay }
                                 if (candidate != null) {
-                                    val ok = withClash { patchSelector(names[idx], candidate.name) }
+                                    val ok = withClash {
+                                        patchSelector(names[idx], candidate.name)
+                                    }
                                     if (ok) {
                                         states[idx].now = candidate.name
                                         lastSwitchAt = nowMs
@@ -121,7 +228,9 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                             "当前节点连不上，已自动切换到 ${candidate.name}（${candidate.delay}ms）",
                                             ToastDuration.Long
                                         )
-                                        design.requests.trySend(ProxyDesign.Request.Reload(idx))
+                                        design.requests.trySend(
+                                            ProxyDesign.Request.Reload(idx)
+                                        )
                                     }
                                 } else {
                                     lastSwitchAt = nowMs
@@ -151,14 +260,14 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                             }
                         }
                         Event.ProfileLoaded -> {
-                            val newNames = withClash {
-                                queryProxyGroupNames(uiStore.proxyExcludeNotSelectable)
-                            }
-
-                            if (newNames != names) {
-                                startActivity(ProxyActivity::class.intent)
-
-                                finish()
+                            if (!offline) {
+                                val newNames = withClash {
+                                    queryProxyGroupNames(uiStore.proxyExcludeNotSelectable)
+                                }
+                                if (newNames != baseNames) {
+                                    startActivity(ProxyActivity::class.intent)
+                                    finish()
+                                }
                             }
                         }
                         else -> Unit
@@ -168,7 +277,6 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                     when (it) {
                         ProxyDesign.Request.ReLaunch -> {
                             startActivity(ProxyActivity::class.intent)
-
                             finish()
                         }
                         ProxyDesign.Request.ReloadAll -> {
@@ -177,72 +285,144 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                             }
                         }
                         is ProxyDesign.Request.Reload -> {
-                            if (offline) {
-                                val group = offlineData?.groups?.getOrNull(it.index)
-                                if (group != null) {
-                                    val state = states[it.index]
-                                    if (state.now == "?") {
-                                        state.now = group.members.firstOrNull() ?: "?"
-                                    }
-                                    val all = group.members.map { member ->
-                                        val type = offlineData.proxyTypes[member]
-                                            ?: if (member in listOf("DIRECT", "REJECT")) "内置" else "分组"
-                                        Proxy(member, member, type, type, 0, false)
-                                    }
-                                    fullProxies[it.index] = all
-                                    selectableFlags[it.index] =
-                                        group.type.equals("select", ignoreCase = true)
+                            val idx = it.index
+                            when {
+                                offset > 0 && idx == 0 -> {
+                                    fullProxies[idx] = aggregate
+                                    selectableFlags[idx] = true
                                     design.updateGroup(
-                                        it.index,
-                                        all.filter { p -> Region.matches(p.name, regionFilter) },
-                                        selectableFlags[it.index],
-                                        state,
+                                        idx,
+                                        aggregate.filter { p -> visible(p, idx) },
+                                        true,
+                                        states[idx],
                                         unorderedStates
                                     )
                                 }
-                            } else {
-                                launch {
-                                    val group = reloadLock.withPermit {
-                                        withClash {
-                                            queryProxyGroup(names[it.index], uiStore.proxySort)
+                                offline -> {
+                                    val group = offlineData?.groups?.getOrNull(idx - offset)
+                                    if (group != null) {
+                                        val state = states[idx]
+                                        if (state.now == "?") {
+                                            state.now = group.members.firstOrNull() ?: "?"
                                         }
-                                    }
-                                    val state = states[it.index]
-
-                                    state.now = group.now
-
-                                    fullProxies[it.index] = group.proxies
-                                    selectableFlags[it.index] = group.type == "Selector"
-                                    design.updateGroup(
-                                        it.index,
-                                        group.proxies.filter { p ->
-                                            Region.matches(p.name, regionFilter)
-                                        },
-                                        selectableFlags[it.index],
-                                        state,
-                                        unorderedStates
-                                    )
-                                    val allNames = fullProxies.filterNotNull()
-                                        .flatMap { list -> list.map { p -> p.name } }.toSet()
-                                    if (allNames.isNotEmpty()) {
-                                        design.setRegionFilter(
-                                            Region.counts(allNames), regionFilter
+                                        val all = group.members.map { member ->
+                                            val type = offlineData.proxyTypes[member]
+                                                ?: if (member in listOf("DIRECT", "REJECT"))
+                                                    "内置" else "分组"
+                                            Proxy(member, member, type, type, 0, false)
+                                        }
+                                        fullProxies[idx] = all
+                                        selectableFlags[idx] =
+                                            group.type.equals("select", ignoreCase = true)
+                                        design.updateGroup(
+                                            idx,
+                                            all.filter { p -> visible(p, idx) },
+                                            selectableFlags[idx],
+                                            state,
+                                            unorderedStates
                                         )
+                                    }
+                                }
+                                else -> {
+                                    launch {
+                                        val group = reloadLock.withPermit {
+                                            withClash {
+                                                queryProxyGroup(names[idx], uiStore.proxySort)
+                                            }
+                                        }
+                                        states[idx].now = group.now
+                                        fullProxies[idx] = group.proxies
+                                        selectableFlags[idx] = group.type == "Selector"
+                                        design.updateGroup(
+                                            idx,
+                                            group.proxies.filter { p -> visible(p, idx) },
+                                            selectableFlags[idx],
+                                            states[idx],
+                                            unorderedStates
+                                        )
+                                        refreshChips()
                                     }
                                 }
                             }
                         }
                         is ProxyDesign.Request.Select -> {
-                            if (offline) {
-                                // 与在线 patchSelector 成功后同一套 Selection 存储，启动时 ConfigurationModule 自动恢复
+                            val idx = it.index
+                            if (offset > 0 && idx == 0) {
+                                // 聚合页点选：解码配置/分组/节点，跨配置先保存选择再切换启用配置
+                                val parts = it.name.split(SEP)
+                                if (parts.size == 3) {
+                                    val (uuidText, groupName, nodeName) = parts
+                                    val target = allProfiles.firstOrNull {
+                                        it.uuid.toString() == uuidText
+                                    }
+                                    if (target != null) {
+                                        val previous = activeProfile
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                SelectionDao().setSelected(
+                                                    Selection(target.uuid, groupName, nodeName)
+                                                )
+                                            }
+                                            if (previous?.uuid != target.uuid) {
+                                                withProfile { setActive(target) }
+                                                design.showToast(
+                                                    if (offline)
+                                                        "已切换到「${target.name}」配置并选中 $nodeName，启动后生效"
+                                                    else
+                                                        "已切换到「${target.name}」配置并选中 $nodeName，正在重载生效",
+                                                    ToastDuration.Long
+                                                )
+                                                startActivity(ProxyActivity::class.intent)
+                                                finish()
+                                            } else if (offline) {
+                                                states[idx].now = it.name
+                                                design.showToast(
+                                                    "已保存，启动后生效；测速需启动后",
+                                                    ToastDuration.Long
+                                                )
+                                            } else {
+                                                val ok = withClash {
+                                                    patchSelector(groupName, nodeName)
+                                                }
+                                                if (ok) {
+                                                    states[idx].now = it.name
+                                                    design.showToast(
+                                                        "已选中 $nodeName",
+                                                        ToastDuration.Long
+                                                    )
+                                                } else {
+                                                    design.showToast(
+                                                        "这个节点现在选不了，换一个试试",
+                                                        ToastDuration.Long
+                                                    )
+                                                }
+                                            }
+                                        } catch (e: Exception) {
+                                            // 回滚启用配置
+                                            if (previous != null &&
+                                                previous.uuid != target.uuid
+                                            ) {
+                                                try {
+                                                    withProfile { setActive(previous) }
+                                                } catch (_: Exception) {
+                                                }
+                                            }
+                                            design.showToast(
+                                                "切换配置失败，已恢复原配置。稍后再试，或先在配置页手动切换。",
+                                                ToastDuration.Long
+                                            )
+                                        }
+                                    }
+                                }
+                            } else if (offline) {
                                 val uuid = activeProfile?.uuid
                                 if (uuid != null) {
                                     withContext(Dispatchers.IO) {
                                         SelectionDao().setSelected(
-                                            Selection(uuid, names[it.index], it.name)
+                                            Selection(uuid, names[idx], it.name)
                                         )
                                     }
-                                    states[it.index].now = it.name
+                                    states[idx].now = it.name
                                     design.showToast(
                                         "已保存，启动后生效；测速需启动后",
                                         ToastDuration.Long
@@ -250,52 +430,54 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                 }
                             } else {
                                 withClash {
-                                    patchSelector(names[it.index], it.name)
-
-                                    states[it.index].now = it.name
+                                    patchSelector(names[idx], it.name)
+                                    states[idx].now = it.name
                                 }
                             }
-
                             design.requestRedrawVisible()
                         }
                         is ProxyDesign.Request.UrlTest -> {
-                            if (offline) {
-                                design.showToast("未启动，测速需启动代理后", ToastDuration.Long)
+                            if (offline || (offset > 0 && it.index == 0)) {
+                                design.showToast(
+                                    if (offline) "未启动，测速需启动代理后"
+                                    else "聚合页不测速，进对应分组页测速",
+                                    ToastDuration.Long
+                                )
                             } else launch {
-                                withClash {
-                                    healthCheck(names[it.index])
-                                }
-
-                                design.requests.send(ProxyDesign.Request.Reload(it.index))
+                                withClash { healthCheck(names[it.index]) }
+                                design.requests.send(
+                                    ProxyDesign.Request.Reload(it.index)
+                                )
                             }
                         }
                         is ProxyDesign.Request.RegionFilter -> {
                             regionFilter = it.region
                             uiStore.proxyRegionFilter = it.region
-                            val allNames = fullProxies.filterNotNull()
-                                .flatMap { list -> list.map { p -> p.name } }.toSet()
-                                .ifEmpty {
-                                    offlineData?.groups?.flatMap { g -> g.members }?.toSet()
-                                        ?: emptySet()
-                                }
-                            design.setRegionFilter(Region.counts(allNames), regionFilter)
+                            refreshChips()
+                            names.indices.forEach { idx ->
+                                design.requests.trySend(ProxyDesign.Request.Reload(idx))
+                            }
+                        }
+                        is ProxyDesign.Request.ProfileFilter -> {
+                            profileFilter = it.profile
+                            refreshChips()
                             names.indices.forEach { idx ->
                                 design.requests.trySend(ProxyDesign.Request.Reload(idx))
                             }
                         }
                         is ProxyDesign.Request.PatchMode -> {
                             if (offline) {
-                                design.showToast("未启动，启动后可切换模式", ToastDuration.Long)
+                                design.showToast(
+                                    "未启动，启动后可切换模式",
+                                    ToastDuration.Long
+                                )
                             } else {
-                            design.showModeSwitchTips()
-
-                            withClash {
-                                val o = queryOverride(Clash.OverrideSlot.Session)
-
-                                o.mode = it.mode
-
-                                patchOverride(Clash.OverrideSlot.Session, o)
-                            }
+                                design.showModeSwitchTips()
+                                withClash {
+                                    val o = queryOverride(Clash.OverrideSlot.Session)
+                                    o.mode = it.mode
+                                    patchOverride(Clash.OverrideSlot.Session, o)
+                                }
                             }
                         }
                     }
