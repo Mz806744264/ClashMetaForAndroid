@@ -29,6 +29,8 @@ data class OfflineProxies(
 data class OfflineParseResult(
     val data: OfflineProxies?,
     val reason: String?,
+    /** 结构诊断：只含文件名/大小/顶层键名，绝不含值。读不到时供复制发小吉。 */
+    val diagnostic: String? = null,
 )
 
 private fun cleanYamlScalar(raw: String): String {
@@ -84,6 +86,7 @@ private class RawParse {
     val groups = mutableListOf<OfflineGroup>()
     val groupUses = mutableListOf<Pair<String, List<String>>>() // 组名 -> use 的 provider 名
     var sawProxyProviders = false
+    val providerPaths = mutableListOf<String>()
     var sawAnyContent = false
 }
 
@@ -120,7 +123,7 @@ private fun parseYamlText(text: String, providerPayload: Boolean = false): RawPa
     }
 
     for (rawLine0 in text.lineSequence()) {
-        val rawLine = rawLine0.trimStart('\uFEFF')
+        val rawLine = rawLine0.trimStart('\uFEFF').replace("\t", "  ")
         if (rawLine.isBlank() || rawLine.trimStart().startsWith("#")) continue
         out.sawAnyContent = true
         val indent = rawLine.length - rawLine.trimStart().length
@@ -131,6 +134,7 @@ private fun parseYamlText(text: String, providerPayload: Boolean = false): RawPa
             flushGroup()
             currentProxy = null
             section = cleanYamlScalar(line.substringBefore(':'))
+            if (section == "payload") section = "proxies"
             if (section == "proxy-providers") out.sawProxyProviders = true
             // proxies: [{...}] 流式同行
             val rest = line.substringAfter(':', "").trim()
@@ -168,8 +172,9 @@ private fun parseYamlText(text: String, providerPayload: Boolean = false): RawPa
                         }
                     }
                     line.startsWith("{") -> collectFlowProxies(line, out.proxyTypes)
-                    line.startsWith("name:") -> {
-                        val name = cleanYamlScalar(line.removePrefix("name:"))
+                    line.startsWith("name:") || line.startsWith("\"name\":") ||
+                        line.startsWith("'name':") -> {
+                        val name = cleanYamlScalar(line.substringAfter(':'))
                         currentProxy = name
                         if (name.isNotEmpty()) {
                             out.proxyTypes[name] =
@@ -177,9 +182,14 @@ private fun parseYamlText(text: String, providerPayload: Boolean = false): RawPa
                         }
                         pendingType = null
                     }
-                    line.startsWith("type:") && currentProxy != null -> {
+                    (line.startsWith("type:") || line.startsWith("\"type\":") ||
+                        line.startsWith("'type':")) && currentProxy != null -> {
                         out.proxyTypes[currentProxy!!] =
-                            cleanYamlScalar(line.removePrefix("type:"))
+                            cleanYamlScalar(line.substringAfter(':'))
+                    }
+                    line.startsWith("payload:") -> {
+                        val rest = line.removePrefix("payload:").trim()
+                        if (rest.contains('{')) collectFlowProxies(rest, out.proxyTypes)
                     }
                     // server/port/password/uuid 等字段一律不读不存
                 }
@@ -270,6 +280,10 @@ private fun parseYamlText(text: String, providerPayload: Boolean = false): RawPa
 
             "proxy-providers" -> {
                 out.sawProxyProviders = true
+                if (line.startsWith("path:")) {
+                    val v = cleanYamlScalar(line.removePrefix("path:"))
+                    if (v.isNotEmpty()) out.providerPaths.add(v)
+                }
                 // inline provider 的 payload 节点也抠
                 if (line.contains('{')) collectFlowProxies(line, out.proxyTypes)
             }
@@ -329,8 +343,19 @@ fun parseOfflineProxiesDetailed(file: File): OfflineParseResult {
     // 节点在 proxy-providers 缓存里时补齐
     collectProviderCache(file.parentFile ?: File("."), proxyTypes)
 
+    // 深扫描兜底：常规解析为空时递归扫整个 profile/processing/pending/clash 目录
+    var scanned: List<ScannedFile> = emptyList()
+    val deepGroups = mutableListOf<OfflineGroup>()
+    if (proxyTypes.isEmpty()) {
+        scanned = try {
+            deepScan(file, proxyTypes, deepGroups)
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
     // 分组 use: provider 展开：缓存里有节点就把没进分组的补进对应组
-    var groups: List<OfflineGroup> = raw.groups
+    var groups: List<OfflineGroup> = if (raw.groups.isNotEmpty()) raw.groups else deepGroups
     if (raw.groupUses.isNotEmpty() && proxyTypes.isNotEmpty()) {
         val usedNames = raw.groupUses.map { it.first }.toSet()
         groups = groups.map { group ->
@@ -359,7 +384,14 @@ fun parseOfflineProxiesDetailed(file: File): OfflineParseResult {
         } else {
             "配置里没找到节点，可能订阅还没更新成功或格式不支持。先去配置页更新订阅，仍看不到截图发我"
         }
-        return OfflineParseResult(null, reason)
+        val diag = if (scanned.isEmpty()) {
+            try {
+                buildDiagnostic(deepScan(file, LinkedHashMap(), mutableListOf()))
+            } catch (e: Exception) {
+                null
+            }
+        } else buildDiagnostic(scanned)
+        return OfflineParseResult(null, reason, diag)
     }
 
     val finalGroups = if (groups.isEmpty()) {
@@ -375,3 +407,187 @@ fun parseOfflineProxiesDetailed(file: File): OfflineParseResult {
 
 fun parseOfflineProxies(file: File): OfflineProxies? =
     parseOfflineProxiesDetailed(file).data
+
+/** URI 列表（ss:// vmess:// 等）抠节点名：#片段或 vmess 的 ps 字段，不存地址凭据。 */
+private fun collectUriNodes(text: String, into: MutableMap<String, String>) {
+    val schemes = listOf("ss", "ssr", "vmess", "vless", "trojan", "hysteria2", "hy2", "tuic", "socks5", "http")
+    for (raw in text.lineSequence()) {
+        val line = raw.trim()
+        val scheme = schemes.firstOrNull { line.startsWith("$it://") } ?: continue
+        var name: String? = null
+        if (scheme == "vmess") {
+            try {
+                val b64 = line.removePrefix("vmess://").substringBefore('#')
+                val json = String(java.util.Base64.getMimeDecoder().decode(b64))
+                name = Regex(""""ps"\s*:\s*"([^"]*)"""").find(json)?.groupValues?.get(1)
+            } catch (e: Exception) {
+            }
+        }
+        if (name.isNullOrEmpty() && line.contains('#')) {
+            name = try {
+                java.net.URLDecoder.decode(line.substringAfterLast('#'), "UTF-8")
+            } catch (e: Exception) {
+                line.substringAfterLast('#')
+            }
+        }
+        if (!name.isNullOrEmpty()) into[name] = scheme
+    }
+}
+
+/** 整段 base64 订阅解码后递归抠节点（URI 列表或 YAML）。 */
+private fun collectBase64Nodes(text: String, into: MutableMap<String, String>) {
+    val compact = text.replace(Regex("\\s"), "")
+    if (compact.length < 40 || !compact.matches(Regex("[A-Za-z0-9+/=_-]+"))) return
+    val decoded = try {
+        String(java.util.Base64.getMimeDecoder().decode(compact))
+    } catch (e: Exception) {
+        return
+    }
+    if (decoded.contains("://")) collectUriNodes(decoded, into)
+    if (decoded.contains("proxies") || decoded.contains("payload")) {
+        parseYamlText(decoded).proxyTypes.forEach { (n, t) ->
+            if (n !in into || into[n].isNullOrEmpty()) into[n] = t
+        }
+    }
+}
+
+/** 通用兜底：任意位置的 - name:/type: 块与流式对象（锚点/合并键写法）。 */
+private fun collectGenericItems(text: String, into: MutableMap<String, String>) {
+    collectFlowProxies(text.replace("\t", "  "), into)
+    var pendingName: String? = null
+    var pendingType: String? = null
+    fun flush() {
+        val n = pendingName
+        if (!n.isNullOrEmpty() && pendingType != null &&
+            pendingType !in listOf("select", "url-test", "fallback", "load-balance", "relay")
+        ) {
+            if (n !in into || into[n].isNullOrEmpty()) into[n] = pendingType!!
+        }
+        pendingName = null
+        pendingType = null
+    }
+    for (raw in text.lineSequence()) {
+        val line = raw.replace("\t", "  ").trim()
+        when {
+            line.startsWith("- ") || line == "-" -> {
+                flush()
+                val rest = line.removePrefix("-").trim()
+                    .let { if (it.startsWith("&")) it.substringAfter(' ', "") else it }
+                if (rest.startsWith("name:") || rest.startsWith("\"name\":")) {
+                    pendingName = cleanYamlScalar(rest.substringAfter(':'))
+                } else if (rest.startsWith("type:")) {
+                    pendingType = cleanYamlScalar(rest.substringAfter(':'))
+                }
+            }
+            line.startsWith("name:") || line.startsWith("\"name\":") -> {
+                if (pendingName == null) pendingName = cleanYamlScalar(line.substringAfter(':'))
+            }
+            line.startsWith("type:") || line.startsWith("\"type\":") -> {
+                if (pendingType == null) pendingType = cleanYamlScalar(line.substringAfter(':'))
+            }
+        }
+    }
+    flush()
+}
+
+private data class ScannedFile(val file: File, val topKeys: List<String>, val nodes: Int)
+
+/** 顶层键名（只键名不值）供诊断。 */
+private fun topLevelKeys(text: String): List<String> {
+    val keys = mutableListOf<String>()
+    for (raw in text.lineSequence().take(400)) {
+        val line = raw.replace("\t", "  ")
+        if (line.isBlank() || line.startsWith(" ") || line.startsWith("-") ||
+            line.trimStart().startsWith("#")
+        ) continue
+        val key = cleanYamlScalar(line.substringBefore(':'))
+        if (key.isNotEmpty() && key.length <= 40 && !key.contains("://") &&
+            !key.contains(' ') && key !in keys
+        ) keys.add(key)
+        if (keys.size >= 20) break
+    }
+    return keys
+}
+
+/**
+ * 递归深扫描：profile 目录全部文件 + processing/pending/clash 工作目录，
+ * 任何文本文件含节点段都解析。限 128 文件、单文件 8MB 防卡。
+ */
+private fun deepScan(
+    configFile: File,
+    into: MutableMap<String, String>,
+    groupsOut: MutableList<OfflineGroup>,
+): List<ScannedFile> {
+    val profileDir = configFile.parentFile ?: File(".")
+    val roots = mutableListOf(profileDir)
+    // imported/<uuid> -> filesDir 下 processing、pending/<uuid>、clash
+    val filesDir = profileDir.parentFile?.parentFile
+    if (filesDir != null) {
+        roots.add(filesDir.resolve("processing"))
+        roots.add(filesDir.resolve("pending").resolve(profileDir.name))
+        roots.add(filesDir.resolve("clash"))
+    }
+    val scanned = mutableListOf<ScannedFile>()
+    var budget = 128
+    for (root in roots) {
+        if (!root.isDirectory || budget <= 0) continue
+        val files = try {
+            root.walkTopDown().filter { it.isFile }.toList()
+        } catch (e: Exception) {
+            emptyList()
+        }
+        for (f in files.sortedByDescending { it.length() }) {
+            if (budget <= 0) break
+            if (f.length() !in 1..(8 * 1024 * 1024)) continue
+            budget--
+            val text = try {
+                f.readText()
+            } catch (e: Exception) {
+                continue
+            }
+            if (text.contains('\u0000')) continue // 二进制跳过
+            val before = into.size
+            val parsed = parseYamlText(text, providerPayload = !text.contains("proxies:") &&
+                !text.contains("proxy-groups:"))
+            parsed.proxyTypes.forEach { (n, t) ->
+                if (n !in into || into[n].isNullOrEmpty()) into[n] = t
+            }
+            for (g in parsed.groups) {
+                if (groupsOut.none { it.name == g.name }) groupsOut.add(g)
+            }
+            // provider path 指向的文件（相对/绝对/子目录）
+            for (path in parsed.providerPaths) {
+                val target = if (path.startsWith("/")) File(path)
+                else profileDir.resolve(path.removePrefix("./"))
+                if (target.isFile && target.length() in 1..(8 * 1024 * 1024)) {
+                    try {
+                        val t = target.readText()
+                        parseYamlText(t, providerPayload = !t.contains("proxies:"))
+                            .proxyTypes.forEach { (n, ty) ->
+                                if (n !in into || into[n].isNullOrEmpty()) into[n] = ty
+                            }
+                        collectUriNodes(t, into)
+                        collectBase64Nodes(t, into)
+                    } catch (e: Exception) {
+                    }
+                }
+            }
+            collectUriNodes(text, into)
+            collectBase64Nodes(text, into)
+            if (into.size == before) collectGenericItems(text, into)
+            scanned.add(ScannedFile(f, topLevelKeys(text), into.size - before))
+        }
+    }
+    return scanned
+}
+
+private fun buildDiagnostic(scanned: List<ScannedFile>): String {
+    val sb = StringBuilder()
+    sb.appendLine("小吉加速节点诊断（只有文件名/大小/键名，无订阅和密码）")
+    sb.appendLine("扫了 ${scanned.size} 个文件：")
+    for (s in scanned.take(40)) {
+        sb.appendLine("- ${s.file.name} ${s.file.length()}B 键:${s.topKeys.joinToString(",")} 节点+${s.nodes}")
+    }
+    if (scanned.size > 40) sb.appendLine("…还有 ${scanned.size - 40} 个文件")
+    return sb.toString().trim()
+}

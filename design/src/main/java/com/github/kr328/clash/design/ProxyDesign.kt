@@ -188,11 +188,15 @@ class ProxyDesign(
         }
     }
 
-    suspend fun showOfflineBanner(message: String) {
+    suspend fun showOfflineBanner(message: String, onClick: (() -> Unit)? = null) {
         withContext(Dispatchers.Main) {
             binding.offlineBannerView.text = message
             binding.offlineBannerView.visibility = View.VISIBLE
             binding.urlTestFloatView.visibility = View.GONE
+            if (onClick != null) {
+                binding.offlineBannerView.isClickable = true
+                binding.offlineBannerView.setOnClickListener { onClick() }
+            }
         }
     }
 

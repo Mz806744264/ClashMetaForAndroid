@@ -172,4 +172,54 @@ class OfflineProxiesTest {
         assertNull(providerOnly.data)
         assertTrue(providerOnly.reason!!.contains("缓存"))
     }
+
+    @Test
+    fun payloadTabQuotedAndBase64() {
+        val payload = tempConfig(
+            "payload:\n\t- \"name\": \"香港P01\"\n\t  \"type\": ss\n\t  server: hidden\n"
+        )
+        val d1 = parseOfflineProxies(payload)
+        assertNotNull(d1)
+        assertEquals("ss", d1!!.proxyTypes["香港P01"])
+
+        val uriList = "ss://YWVzLTI1Ni1nY206cGFzc0BoaWRkZW4uZXhhbXBsZTo0NDM=#%E6%97%A5%E6%9C%ACU01\n" +
+            "trojan://pass@hidden.example:443#美国U02"
+        val b64 = java.util.Base64.getEncoder().encodeToString(uriList.toByteArray())
+        val d2 = parseOfflineProxies(tempConfig(b64))
+        assertNotNull(d2)
+        assertTrue(d2!!.proxyTypes.containsKey("日本U01"))
+        assertTrue(d2.proxyTypes.containsKey("美国U02"))
+        assertFalse(d2.toString().contains("hidden.example"))
+    }
+
+    @Test
+    fun relativeProviderPathRecursiveAndDiagnostic() {
+        val dir = java.nio.file.Files.createTempDirectory("profile2").toFile()
+        val config = File(dir, "config.yaml")
+        config.writeText(
+            "proxy-providers:\n  sub:\n    type: http\n" +
+                "    url: https://example.com/secret-sub\n    path: ./sub/dir/nodes.yaml\n" +
+                "proxy-groups:\n  - name: 选择\n    type: select\n    use: [sub]\n"
+        )
+        val sub = File(dir, "sub/dir").apply { mkdirs() }
+        File(sub, "nodes.yaml").writeText(
+            "payload:\n  - name: 新加坡R01\n    type: vmess\n    server: hidden\n    uuid: secret-uuid\n"
+        )
+        val data = parseOfflineProxies(config)
+        assertNotNull(data)
+        assertTrue(data!!.proxyTypes.containsKey("新加坡R01"))
+        assertFalse(data.toString().contains("secret"))
+
+        // 读不到时诊断只含文件名/大小/键名
+        val emptyDir = java.nio.file.Files.createTempDirectory("profile3").toFile()
+        val emptyCfg = File(emptyDir, "config.yaml")
+        emptyCfg.writeText("mixed-port: 7890\nsecret: topsecretvalue\nrules:\n  - MATCH,DIRECT\n")
+        val result = parseOfflineProxiesDetailed(emptyCfg)
+        assertNull(result.data)
+        assertNotNull(result.diagnostic)
+        assertTrue(result.diagnostic!!.contains("config.yaml"))
+        assertTrue(result.diagnostic!!.contains("mixed-port"))
+        assertFalse(result.diagnostic!!.contains("topsecretvalue"))
+        assertFalse(result.diagnostic!!.contains("7890"))
+    }
 }

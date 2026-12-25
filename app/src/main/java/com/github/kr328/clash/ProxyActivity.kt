@@ -107,7 +107,11 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
         val baseNames = if (offline) {
             offlineData?.groups?.map { it.name } ?: emptyList()
         } else {
-            withClash { queryProxyGroupNames(uiStore.proxyExcludeNotSelectable) }
+            val names0 = withClash { queryProxyGroupNames(uiStore.proxyExcludeNotSelectable) }
+            // 运行中优先内核接口；排除不可选后为空则放宽再查，不让页面空白
+            if (names0.isEmpty() && uiStore.proxyExcludeNotSelectable) {
+                withClash { queryProxyGroupNames(false) }
+            } else names0
         }
         val names = if (aggregate.isNotEmpty()) listOf(ALL_PROFILES_TAB) + baseNames else baseNames
         val offset = names.size - baseNames.size
@@ -183,19 +187,34 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
             val total = aggregate.map { it.title }.toSet().size
             val offlineTotal = offlineData?.proxyTypes?.size ?: 0
             if (total == 0 && offlineTotal == 0) {
+                var diagnostic: String? = null
                 val reason = withContext(Dispatchers.IO) {
                     val target = activeProfile
                         ?: allProfiles.firstOrNull { it.imported }
                     if (target == null) {
                         "还没有导入订阅，先回首页去配置页导入订阅，再来看节点"
                     } else {
-                        parseOfflineProxiesDetailed(
+                        val result = parseOfflineProxiesDetailed(
                             importedDir.resolve(target.uuid.toString())
                                 .resolve("config.yaml")
-                        ).reason ?: "节点没读到，先去配置页更新订阅再试"
+                        )
+                        diagnostic = result.diagnostic
+                        result.reason ?: "节点没读到，先去配置页更新订阅再试"
                     }
                 }
-                design.showOfflineBanner("没看到节点：$reason")
+                val diag = diagnostic
+                design.showOfflineBanner(
+                    "没看到节点：$reason" +
+                        if (diag != null) "\n点这条横幅复制结构诊断，发给小吉排查（无订阅密码）" else ""
+                ) {
+                    if (diag != null) {
+                        val cm = getSystemService(android.content.ClipboardManager::class.java)
+                        cm?.setPrimaryClip(
+                            android.content.ClipData.newPlainText("节点诊断", diag)
+                        )
+                        design.showToast("诊断已复制，粘贴发给小吉", ToastDuration.Long)
+                    }
+                }
                 design.showToast("没看到节点：$reason", ToastDuration.Long)
             } else {
                 design.showOfflineBanner(
@@ -342,6 +361,17 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                             val idx = it.index
                             when {
                                 offset > 0 && idx == 0 -> {
+                                    if (aggregate.isNotEmpty() &&
+                                        aggregate.none { p -> visible(p, idx) } &&
+                                        regionFilter != Region.ALL
+                                    ) {
+                                        regionFilter = Region.ALL
+                                        uiStore.proxyRegionFilter = Region.ALL
+                                        design.showToast(
+                                            "地区筛选把节点筛空了，已重置为全部地区",
+                                            ToastDuration.Long
+                                        )
+                                    }
                                     fullProxies[idx] = aggregate
                                     selectableFlags[idx] = true
                                     design.updateGroup(
