@@ -9,6 +9,7 @@ plugins {
 }
 
 dependencies {
+    testImplementation(libs.junit)
     compileOnly(project(":hideapi"))
 
     implementation(project(":core"))
