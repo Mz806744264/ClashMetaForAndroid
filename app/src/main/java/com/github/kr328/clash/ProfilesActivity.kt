@@ -8,6 +8,7 @@ import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.common.util.setUUID
 import com.github.kr328.clash.common.util.ticker
 import com.github.kr328.clash.design.ProfilesDesign
+import com.github.kr328.clash.design.util.showProfileErrorToast
 import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.util.withProfile
@@ -116,14 +117,7 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
             withProfile {
                 name = queryByUUID(uuid)?.name
             }
-            design?.showToast(
-                getString(R.string.toast_profile_updated_failed, name, reason),
-                ToastDuration.Long
-            ){
-                setAction(R.string.edit) {
-                    startActivity(PropertiesActivity::class.intent.setUUID(uuid))
-                }
-            }
+            design?.showProfileErrorToast(reason, name)
         }
     }
 }
