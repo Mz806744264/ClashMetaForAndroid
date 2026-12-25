@@ -402,7 +402,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                         is ProxyDesign.Request.Select -> {
                             val idx = it.index
                             val pickedNode = if (offset > 0 && idx == 0)
-                                it.name.split(SEP).getOrElse(2) { it.name } else it.name
+                                it.name.split(SEP).getOrElse(2) { "" } else it.name
                             if (!pickedNode.contains(SEP)) v2.pushRecent(pickedNode)
                             if (offset > 0 && idx == 0) {
                                 // 聚合页点选：解码配置/分组/节点，跨配置先保存选择再切换启用配置
@@ -546,7 +546,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                         }
                         is ProxyDesign.Request.LongSelect -> {
                             val node = if (offset > 0 && it.index == 0)
-                                it.name.split(SEP).getOrElse(2) { it.name } else it.name
+                                it.name.split(SEP).getOrElse(2) { "" } else it.name
                             val added = v2.toggleFavorite(node)
                             design.showToast(
                                 if (added) "已收藏 $node，置顶显示" else "已取消收藏 $node",
