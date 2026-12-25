@@ -519,6 +519,10 @@ private fun deepScan(
     groupsOut: MutableList<OfflineGroup>,
 ): List<ScannedFile> {
     val profileDir = configFile.parentFile ?: File(".")
+    // 配置直接放在系统临时目录时不深扫，避免扫到无关文件
+    if (profileDir.absolutePath == File(System.getProperty("java.io.tmpdir") ?: "").absolutePath) {
+        return emptyList()
+    }
     val roots = mutableListOf(profileDir)
     // imported/<uuid> -> filesDir 下 processing、pending/<uuid>、clash
     val filesDir = profileDir.parentFile?.parentFile
