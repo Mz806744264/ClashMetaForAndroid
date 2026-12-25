@@ -5,6 +5,7 @@ plugins {
 }
 
 dependencies {
+    testImplementation(libs.junit)
     implementation(project(":common"))
     implementation(project(":core"))
     implementation(project(":service"))
