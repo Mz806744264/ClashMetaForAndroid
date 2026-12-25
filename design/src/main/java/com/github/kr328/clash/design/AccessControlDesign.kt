@@ -26,12 +26,18 @@ class AccessControlDesign(
         SelectInvert,
         Import,
         Export,
+        ModeAcceptAll,
+        ModeAcceptSelected,
+        ModeDenySelected,
+        AppChecked,
     }
 
     private val binding = DesignAccessControlBinding
         .inflate(context.layoutInflater, context.root, false)
 
-    private val adapter = AppAdapter(context, selected)
+    private val adapter = AppAdapter(context, selected) {
+        requests.trySend(Request.AppChecked)
+    }
 
     private val menu: AccessControlMenu by lazy {
         AccessControlMenu(context, binding.menuView, uiStore, requests)
@@ -50,9 +56,21 @@ class AccessControlDesign(
         }
     }
 
-    suspend fun setModeHint(text: String) {
+    /** modeIndex: 0=全部走代理，1=仅勾选走，2=勾选不走。 */
+    suspend fun setModeHint(text: String, modeIndex: Int = -1) {
         withContext(Dispatchers.Main) {
             binding.modeHintView.text = text
+            val buttons = listOf(
+                binding.modeAllButton,
+                binding.modeSelectedButton,
+                binding.modeDenyButton,
+            )
+            val labels = listOf("全部走代理", "仅勾选走", "勾选不走")
+            buttons.forEachIndexed { index, button ->
+                val active = index == modeIndex
+                button.text = if (active) "✓ ${labels[index]}" else labels[index]
+                button.alpha = if (active || modeIndex < 0) 1f else 0.55f
+            }
         }
     }
 
@@ -81,6 +99,16 @@ class AccessControlDesign(
             }
         }
 
+        binding.modeAllButton.setOnClickListener {
+            requests.trySend(Request.ModeAcceptAll)
+        }
+        binding.modeSelectedButton.setOnClickListener {
+            requests.trySend(Request.ModeAcceptSelected)
+        }
+        binding.modeDenyButton.setOnClickListener {
+            requests.trySend(Request.ModeDenySelected)
+        }
+
         binding.menuView.setOnClickListener {
             menu.show()
         }
@@ -102,7 +130,9 @@ class AccessControlDesign(
         coroutineScope {
             val binding = DialogSearchBinding
                 .inflate(context.layoutInflater, context.root, false)
-            val adapter = AppAdapter(context, selected)
+            val adapter = AppAdapter(context, selected) {
+                requests.trySend(Request.AppChecked)
+            }
             val dialog = FullScreenDialog(context)
             val filter = Channel<Unit>(Channel.CONFLATED)
 

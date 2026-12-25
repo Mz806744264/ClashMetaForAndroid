@@ -11,6 +11,7 @@ import com.github.kr328.clash.design.util.root
 class AppAdapter(
     private val context: Context,
     private val selected: MutableSet<String>,
+    private val onChecked: () -> Unit = {},
 ) : RecyclerView.Adapter<AppAdapter.Holder>() {
     class Holder(val binding: AdapterAppBinding) : RecyclerView.ViewHolder(binding.root)
 
@@ -39,6 +40,7 @@ class AppAdapter(
             } else {
                 selected.add(current.packageName)
                 holder.binding.selected = true
+                onChecked()
             }
         }
     }

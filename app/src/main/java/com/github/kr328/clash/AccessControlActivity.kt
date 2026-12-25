@@ -12,6 +12,7 @@ import com.github.kr328.clash.design.model.AppInfo
 import com.github.kr328.clash.design.util.toAppInfo
 import com.github.kr328.clash.service.model.AccessControlMode
 import com.github.kr328.clash.service.store.ServiceStore
+import com.github.kr328.clash.util.AccessControlLogic
 import com.github.kr328.clash.util.startClashService
 import com.github.kr328.clash.util.stopClashService
 import kotlinx.coroutines.Dispatchers
@@ -27,11 +28,17 @@ class AccessControlActivity : BaseActivity<AccessControlDesign>() {
         val selected = withContext(Dispatchers.IO) {
             service.accessControlPackages.toMutableSet()
         }
+        val initialPackages = selected.toSet()
+        val initialMode = service.accessControlMode
+        var mode = initialMode
 
         defer {
             withContext(Dispatchers.IO) {
-                val changed = selected != service.accessControlPackages
+                val changed = AccessControlLogic.hasChanged(
+                    initialMode, mode, initialPackages, selected
+                )
                 service.accessControlPackages = selected
+                service.accessControlMode = mode
                 if (clashRunning && changed) {
                     stopClashService()
                     while (clashRunning) {
@@ -49,18 +56,36 @@ class AccessControlActivity : BaseActivity<AccessControlDesign>() {
 
         setContentDesign(design)
 
-        // 顶部明示当前模式与勾选含义；模式在设置里改，卸载重装会重置为全部走代理
-        design.setModeHint(
-            when (service.accessControlMode) {
-                AccessControlMode.AcceptAll ->
-                    "当前模式：全部应用走代理。没勾选的应用也会走代理；" +
-                        "想只让勾选的走，去设置里改分应用模式。卸载重装后会重置回这个模式。"
-                AccessControlMode.AcceptSelected ->
-                    "当前模式：仅勾选的应用走代理（已勾 ${selected.size} 个），没勾的不走。"
-                AccessControlMode.DenySelected ->
-                    "当前模式：勾选的应用不走代理（已勾 ${selected.size} 个），其余应用走代理。"
-            }
-        )
+        // 顶部明示当前模式与勾选含义；三按钮可直接切模式，
+        // 在“全部走代理”下勾选任一应用会自动切到“仅勾选走”。
+        // 退出本页保存，连接中会自动重启连接生效。
+        suspend fun updateModeHint() {
+            design.setModeHint(
+                when (mode) {
+                    AccessControlMode.AcceptAll ->
+                        "当前模式：全部应用走代理，没勾选的也会走。" +
+                            "勾选任一应用会自动切到“仅勾选走”；也可点下面按钮切模式。" +
+                            "卸载重装后会重置回全部走代理。"
+                    AccessControlMode.AcceptSelected ->
+                        if (selected.isEmpty())
+                            "当前模式：仅勾选的应用走代理，但已勾 0 个，" +
+                                "这样没有应用走代理，先勾选要走代理的应用。退出本页保存生效。"
+                        else
+                            "当前模式：仅勾选的应用走代理（已勾 ${selected.size} 个），" +
+                                "没勾的不走。退出本页保存，连接中会自动重启生效。"
+                    AccessControlMode.DenySelected ->
+                        "当前模式：勾选的应用不走代理（已勾 ${selected.size} 个），" +
+                            "其余应用走代理。退出本页保存，连接中会自动重启生效。"
+                },
+                modeIndex = when (mode) {
+                    AccessControlMode.AcceptAll -> 0
+                    AccessControlMode.AcceptSelected -> 1
+                    AccessControlMode.DenySelected -> 2
+                }
+            )
+        }
+
+        updateModeHint()
 
         design.requests.send(AccessControlDesign.Request.ReloadApps)
 
@@ -84,12 +109,14 @@ class AccessControlActivity : BaseActivity<AccessControlDesign>() {
                             selected.addAll(all)
 
                             design.rebindAll()
+                            updateModeHint()
                         }
 
                         AccessControlDesign.Request.SelectNone -> {
                             selected.clear()
 
                             design.rebindAll()
+                            updateModeHint()
                         }
 
                         AccessControlDesign.Request.SelectInvert -> {
@@ -101,6 +128,7 @@ class AccessControlActivity : BaseActivity<AccessControlDesign>() {
                             selected.addAll(all)
 
                             design.rebindAll()
+                            updateModeHint()
                         }
 
                         AccessControlDesign.Request.Import -> {
@@ -116,6 +144,7 @@ class AccessControlActivity : BaseActivity<AccessControlDesign>() {
                             }
 
                             design.rebindAll()
+                            updateModeHint()
                         }
 
                         AccessControlDesign.Request.Export -> {
@@ -127,6 +156,29 @@ class AccessControlActivity : BaseActivity<AccessControlDesign>() {
                             )
 
                             clipboard?.setPrimaryClip(data)
+                        }
+
+                        AccessControlDesign.Request.ModeAcceptAll -> {
+                            mode = AccessControlMode.AcceptAll
+                            updateModeHint()
+                        }
+
+                        AccessControlDesign.Request.ModeAcceptSelected -> {
+                            mode = AccessControlMode.AcceptSelected
+                            updateModeHint()
+                        }
+
+                        AccessControlDesign.Request.ModeDenySelected -> {
+                            mode = AccessControlMode.DenySelected
+                            updateModeHint()
+                        }
+
+                        AccessControlDesign.Request.AppChecked -> {
+                            val next = AccessControlLogic.modeAfterCheck(mode)
+                            if (next != mode) {
+                                mode = next
+                            }
+                            updateModeHint()
                         }
                     }
                 }
