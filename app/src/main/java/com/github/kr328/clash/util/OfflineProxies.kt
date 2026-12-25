@@ -91,6 +91,7 @@ private fun parseYamlText(text: String, providerPayload: Boolean = false): RawPa
     val out = RawParse()
     var section = if (providerPayload) "proxies" else ""
     var currentProxy: String? = null
+    var pendingType: String? = null
     var groupName: String? = null
     var groupType = ""
     var groupMembers = mutableListOf<String>()
@@ -159,8 +160,9 @@ private fun parseYamlText(text: String, providerPayload: Boolean = false): RawPa
                                 }
                             }
                             rest.startsWith("type:") -> {
-                                // name 在后面行，先占位等 name 行
+                                // name 在后面行，先记下类型等 name 行
                                 currentProxy = null
+                                pendingType = cleanYamlScalar(rest.removePrefix("type:"))
                             }
                             else -> currentProxy = null
                         }
@@ -169,9 +171,11 @@ private fun parseYamlText(text: String, providerPayload: Boolean = false): RawPa
                     line.startsWith("name:") -> {
                         val name = cleanYamlScalar(line.removePrefix("name:"))
                         currentProxy = name
-                        if (name.isNotEmpty() && name !in out.proxyTypes) {
-                            out.proxyTypes[name] = ""
+                        if (name.isNotEmpty()) {
+                            out.proxyTypes[name] =
+                                pendingType ?: out.proxyTypes[name] ?: ""
                         }
+                        pendingType = null
                     }
                     line.startsWith("type:") && currentProxy != null -> {
                         out.proxyTypes[currentProxy!!] =
