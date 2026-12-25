@@ -215,7 +215,8 @@
     <string name="strict">Strict</string>
     <string name="always">Always</string>
 
-    <string name="system_apps">System Apps</string>
+    <string name="system_apps">Show System Apps</string>
+    <string name="format_app_count">%1$d apps</string>
     <string name="filter">Filter</string>
     <string name="package_name">Package Name</string>
     <string name="update_time">Update Time</string>
