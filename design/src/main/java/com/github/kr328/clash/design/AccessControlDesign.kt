@@ -45,6 +45,9 @@ class AccessControlDesign(
 
     suspend fun patchApps(apps: List<AppInfo>) {
         adapter.swapDataSet(adapter::apps, apps, false)
+        withContext(Dispatchers.Main) {
+            binding.appCount = context.getString(R.string.format_app_count, apps.size)
+        }
     }
 
     suspend fun rebindAll() {
@@ -112,10 +115,10 @@ class AccessControlDesign(
             while (isActive) {
                 filter.receive()
 
-                val keyword = binding.keywordView.text?.toString() ?: ""
+                val keyword = binding.keywordView.text?.toString()?.trim() ?: ""
 
                 val apps: List<AppInfo> = if (keyword.isEmpty()) {
-                    emptyList()
+                    this@AccessControlDesign.apps
                 } else {
                     withContext(Dispatchers.Default) {
                         apps.filter {
