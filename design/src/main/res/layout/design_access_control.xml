@@ -5,6 +5,9 @@
         <variable
             name="self"
             type="com.github.kr328.clash.design.AccessControlDesign" />
+        <variable
+            name="appCount"
+            type="String" />
     </data>
 
     <androidx.coordinatorlayout.widget.CoordinatorLayout
@@ -30,12 +33,25 @@
                 android:paddingEnd="@dimen/item_tailing_margin">
 
                 <include
+                    android:id="@+id/activity_bar"
                     layout="@layout/common_activity_bar"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_alignParentStart="true"
                     android:layout_centerVertical="true"
                     android:layout_toStartOf="@id/search_view" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_centerVertical="true"
+                    android:layout_marginStart="8dp"
+                    android:layout_toEndOf="@id/activity_bar"
+                    android:layout_toStartOf="@id/search_view"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="@{appCount}"
+                    android:textAppearance="@style/TextAppearance.MaterialComponents.Body2" />
 
                 <ImageView
                     android:id="@+id/search_view"
