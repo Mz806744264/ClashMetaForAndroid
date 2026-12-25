@@ -109,6 +109,8 @@ class MainActivity : BaseActivity<MainDesign>() {
                         MainDesign.Request.OpenTraffic -> showTrafficStats()
                         MainDesign.Request.OpenDisplay -> showDisplayOptions()
                         MainDesign.Request.OpenBackup -> showBackupDialog()
+                        MainDesign.Request.OpenV2 ->
+                            startActivity(V2Activity::class.intent)
                     }
                 }
                 if (clashRunning) {
@@ -390,17 +392,19 @@ class MainActivity : BaseActivity<MainDesign>() {
         }
         setNodeInfo(info)
 
-        // 订阅更新可能覆盖自定义规则标记，缺失时自动重新注入
-        if (active != null && active.imported && storedRules().isNotEmpty()) {
+        // 订阅更新可能覆盖自定义规则/V2 注入标记，缺失时自动重新注入
+        if (active != null && active.imported) {
             withContext(Dispatchers.IO) {
                 try {
                     val file = importedDir.resolve(active.uuid.toString()).resolve("config.yaml")
-                    val yaml = file.readText()
-                    if (!yaml.contains(RULE_MARKER_BEGIN)) {
-                        file.writeText(injectCustomRules(yaml, storedRules()))
+                    var yaml = file.readText()
+                    if (storedRules().isNotEmpty() && !yaml.contains(RULE_MARKER_BEGIN)) {
+                        yaml = injectCustomRules(yaml, storedRules())
+                        file.writeText(yaml)
                     }
+                    reapplyV2Injections(file, V2Store(this@MainActivity))
                 } catch (e: Exception) {
-                    // 注入失败不影响主流程，规则页可手动重新应用
+                    // 注入失败不影响主流程，各功能页可手动重新应用
                 }
             }
         }

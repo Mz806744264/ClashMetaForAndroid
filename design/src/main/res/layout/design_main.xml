@@ -164,6 +164,14 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginVertical="@dimen/main_label_margin_vertical"
+                    android:onClick="@{() -> self.request(Request.OpenV2)}"
+                    app:icon="@drawable/ic_baseline_stack"
+                    app:text="高级功能（链式/体检/干净度/局域网）" />
+
+                <com.github.kr328.clash.design.view.LargeActionLabel
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginVertical="@dimen/main_label_margin_vertical"
                     android:onClick="@{() -> self.request(Request.OpenDisplay)}"
                     app:icon="@drawable/ic_baseline_brightness_4"
                     app:text="显示与小部件（深色/大字体/磁贴）" />

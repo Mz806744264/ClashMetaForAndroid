@@ -7,4 +7,8 @@
             <certificates src="user" />
         </trust-anchors>
     </base-config>
+    <!-- 干净度检测免费接口 ip-api 仅 http，只放行该域名，只发节点 IP -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">ip-api.com</domain>
+    </domain-config>
 </network-security-config>

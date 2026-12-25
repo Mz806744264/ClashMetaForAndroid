@@ -40,6 +40,9 @@ class ProxyDesign(
         data class Reload(val index: Int) : Request()
         data class Select(val index: Int, val name: String) : Request()
         data class UrlTest(val index: Int) : Request()
+        data class SmartPick(val index: Int) : Request()
+        object DetectClean : Request()
+        data class LongSelect(val index: Int, val name: String) : Request()
     }
 
     private val binding = DesignProxyBinding
@@ -149,6 +152,42 @@ class ProxyDesign(
         }
     }
 
+    suspend fun setActions() {
+        withContext(Dispatchers.Main) {
+            val container = binding.actionView
+            container.removeAllViews()
+            val density = context.resources.displayMetrics.density
+            fun dp(v: Int) = (v * density).toInt()
+            val actions = listOf(
+                "智能选最优" to {
+                    requests.trySend(Request.SmartPick(binding.pagesView.currentItem))
+                },
+                "检测干净度" to { requests.trySend(Request.DetectClean) },
+                "长按节点=收藏" to {
+                    Toast.makeText(context, "长按任意节点收藏/取消，收藏的置顶显示", Toast.LENGTH_SHORT).show()
+                },
+            )
+            actions.forEach { (label, action) ->
+                val chip = TextView(context).apply {
+                    text = label
+                    textSize = 13f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(context.resolveThemedColor(com.google.android.material.R.attr.colorPrimary))
+                    setPadding(dp(12), dp(6), dp(12), dp(6))
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener { action() }
+                }
+                val params = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                params.marginEnd = dp(4)
+                container.addView(chip, params)
+            }
+        }
+    }
+
     suspend fun showOfflineBanner(message: String) {
         withContext(Dispatchers.Main) {
             binding.offlineBannerView.text = message
@@ -190,9 +229,11 @@ class ProxyDesign(
                     surface,
                     config,
                     List(groupNames.size) { index ->
-                        ProxyAdapter(config) { name ->
-                            requests.trySend(Request.Select(index, name))
-                        }
+                        ProxyAdapter(
+                            config,
+                            { name -> requests.trySend(Request.Select(index, name)) },
+                            { name -> requests.trySend(Request.LongSelect(index, name)) }
+                        )
                     }
                 ) {
                     if (it == currentItem)

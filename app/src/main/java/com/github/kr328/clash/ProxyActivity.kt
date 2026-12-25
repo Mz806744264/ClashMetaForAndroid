@@ -11,8 +11,12 @@ import com.github.kr328.clash.service.data.Selection
 import com.github.kr328.clash.service.data.SelectionDao
 import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.service.util.importedDir
+import com.github.kr328.clash.util.V2Store
+import com.github.kr328.clash.util.fetchCleanliness
+import com.github.kr328.clash.util.parseNodeServers
 import com.github.kr328.clash.util.parseOfflineProxies
 import com.github.kr328.clash.util.parseOfflineProxiesDetailed
+import com.github.kr328.clash.util.smartScore
 import com.github.kr328.clash.util.withClash
 import com.github.kr328.clash.util.withProfile
 import kotlinx.coroutines.Dispatchers
@@ -142,6 +146,36 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
             return regionOk && profileOk
         }
 
+
+        val v2 = V2Store(this)
+        var aggregateDelays: Map<String, Int> = emptyMap()
+
+        // 节点行装饰：收藏星标置顶 + 干净度标签（只读本地缓存，零联网）
+        fun decorate(list: List<Proxy>, index: Int): List<Proxy> {
+            val fav = v2.favorites()
+            val cache = v2.cleanCache()
+            fun nodeName(proxy: Proxy): String =
+                if (offset > 0 && index == 0)
+                    proxy.name.split(SEP).getOrElse(2) { proxy.name }
+                else proxy.name
+            val decorated = list.map { proxy ->
+                val node = nodeName(proxy)
+                val clean = cache[node]
+                val delay = if (offset > 0 && index == 0)
+                    aggregateDelays[node] ?: proxy.delay else proxy.delay
+                proxy.copy(
+                    title = (if (node in fav) "★ " else "") + proxy.title,
+                    subtitle = proxy.subtitle + " · " +
+                        (clean?.label() ?: "干净度未检测"),
+                    delay = delay
+                )
+            }
+            return decorated.sortedWith(
+                compareByDescending<Proxy> { nodeName(it) in fav }
+                    .thenBy { if (it.delay > 0) it.delay else Int.MAX_VALUE }
+            )
+        }
+
         val design = ProxyDesign(this, mode, names, uiStore)
         setContentDesign(design)
 
@@ -199,6 +233,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
             }
         }
         refreshChips()
+        design.setActions()
 
         design.requests.send(ProxyDesign.Request.ReloadAll)
 
@@ -311,7 +346,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                     selectableFlags[idx] = true
                                     design.updateGroup(
                                         idx,
-                                        aggregate.filter { p -> visible(p, idx) },
+                                        decorate(aggregate.filter { p -> visible(p, idx) }, idx),
                                         true,
                                         states[idx],
                                         unorderedStates
@@ -335,7 +370,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                             group.type.equals("select", ignoreCase = true)
                                         design.updateGroup(
                                             idx,
-                                            all.filter { p -> visible(p, idx) },
+                                            decorate(all.filter { p -> visible(p, idx) }, idx),
                                             selectableFlags[idx],
                                             state,
                                             unorderedStates
@@ -354,7 +389,7 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                         selectableFlags[idx] = group.type == "Selector"
                                         design.updateGroup(
                                             idx,
-                                            group.proxies.filter { p -> visible(p, idx) },
+                                            decorate(group.proxies.filter { p -> visible(p, idx) }, idx),
                                             selectableFlags[idx],
                                             states[idx],
                                             unorderedStates
@@ -366,6 +401,9 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                         }
                         is ProxyDesign.Request.Select -> {
                             val idx = it.index
+                            val pickedNode = if (offset > 0 && idx == 0)
+                                it.name.split(SEP).getOrElse(2) { it.name } else it.name
+                            if (!pickedNode.contains(SEP)) v2.pushRecent(pickedNode)
                             if (offset > 0 && idx == 0) {
                                 // 聚合页点选：解码配置/分组/节点，跨配置先保存选择再切换启用配置
                                 val parts = it.name.split(SEP)
@@ -456,17 +494,186 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                             design.requestRedrawVisible()
                         }
                         is ProxyDesign.Request.UrlTest -> {
-                            if (offline || (offset > 0 && it.index == 0)) {
+                            if (offline) {
                                 design.showToast(
-                                    if (offline) "未启动，测速需启动代理后"
-                                    else "聚合页不测速，进对应分组页测速",
+                                    "未启动，测速需连接代理后",
                                     ToastDuration.Long
                                 )
+                            } else if (offset > 0 && it.index == 0) {
+                                // 聚合页测速：逐组经内核测，延迟回填聚合行并排序
+                                launch {
+                                    design.showToast("聚合测速中，稍等…", ToastDuration.Long)
+                                    val delays = mutableMapOf<String, Int>()
+                                    for (g in baseNames) {
+                                        try {
+                                            withClash { healthCheck(g) }
+                                            val group = withClash {
+                                                queryProxyGroup(g, uiStore.proxySort)
+                                            }
+                                            group.proxies.forEach { p ->
+                                                if (!p.isGroup) delays[p.name] = p.delay
+                                            }
+                                        } catch (e: Exception) {
+                                            // 单组失败不影响其他组
+                                        }
+                                    }
+                                    aggregateDelays = delays
+                                    v2.recordHistory(
+                                        delays.mapValues { (_, d) -> d in 1..10_000 }
+                                    )
+                                    design.requests.send(ProxyDesign.Request.Reload(0))
+                                    design.showToast(
+                                        "聚合测速完成，已按延迟排序",
+                                        ToastDuration.Long
+                                    )
+                                }
                             } else launch {
                                 withClash { healthCheck(names[it.index]) }
+                                try {
+                                    val group = withClash {
+                                        queryProxyGroup(names[it.index], uiStore.proxySort)
+                                    }
+                                    v2.recordHistory(
+                                        group.proxies.filter { p -> !p.isGroup }
+                                            .associate { p -> p.name to (p.delay in 1..10_000) }
+                                    )
+                                } catch (e: Exception) {
+                                }
                                 design.requests.send(
                                     ProxyDesign.Request.Reload(it.index)
                                 )
+                            }
+                        }
+                        is ProxyDesign.Request.LongSelect -> {
+                            val node = if (offset > 0 && it.index == 0)
+                                it.name.split(SEP).getOrElse(2) { it.name } else it.name
+                            val added = v2.toggleFavorite(node)
+                            design.showToast(
+                                if (added) "已收藏 $node，置顶显示" else "已取消收藏 $node",
+                                ToastDuration.Long
+                            )
+                            design.requests.trySend(
+                                ProxyDesign.Request.Reload(it.index)
+                            )
+                        }
+                        is ProxyDesign.Request.SmartPick -> {
+                            val idx = it.index
+                            if (offline) {
+                                design.showToast(
+                                    "未启动，智能选需连接代理后测速",
+                                    ToastDuration.Long
+                                )
+                            } else if (offset > 0 && idx == 0) {
+                                design.showToast(
+                                    "聚合页先测速，进具体分组页点智能选最优",
+                                    ToastDuration.Long
+                                )
+                            } else launch {
+                                try {
+                                    design.showToast("智能选测速中…", ToastDuration.Long)
+                                    withClash { healthCheck(names[idx]) }
+                                    val group = withClash {
+                                        queryProxyGroup(names[idx], uiStore.proxySort)
+                                    }
+                                    v2.recordHistory(
+                                        group.proxies.filter { p -> !p.isGroup }
+                                            .associate { p -> p.name to (p.delay in 1..10_000) }
+                                    )
+                                    val history = v2.history()
+                                    val best = group.proxies
+                                        .filter { p -> !p.isGroup }
+                                        .filter { p -> Region.matches(p.name, regionFilter) }
+                                        .map { p ->
+                                            val (succ, total) = history[p.name] ?: (0 to 0)
+                                            p to smartScore(p.delay, succ, total)
+                                        }
+                                        .filter { (_, score) -> score >= 0 }
+                                        .maxByOrNull { (_, score) -> score }
+                                    if (best == null) {
+                                        design.showToast(
+                                            "这个地区没有测通的节点，换个地区或稍后再试",
+                                            ToastDuration.Long
+                                        )
+                                    } else {
+                                        val ok = withClash {
+                                            patchSelector(names[idx], best.first.name)
+                                        }
+                                        if (ok) {
+                                            states[idx].now = best.first.name
+                                            v2.pushRecent(best.first.name)
+                                            design.showToast(
+                                                "已智能选 ${best.first.name}（延迟 ${best.first.delay}ms，综合分 ${best.second.toInt()}）",
+                                                ToastDuration.Long
+                                            )
+                                            design.requests.send(
+                                                ProxyDesign.Request.Reload(idx)
+                                            )
+                                        } else {
+                                            design.showToast(
+                                                "这个分组不能手动选节点",
+                                                ToastDuration.Long
+                                            )
+                                        }
+                                    }
+                                } catch (e: Exception) {
+                                    design.showToast(
+                                        "智能选失败，稍后再试",
+                                        ToastDuration.Long
+                                    )
+                                }
+                            }
+                        }
+                        ProxyDesign.Request.DetectClean -> {
+                            launch {
+                                val servers = withContext(Dispatchers.IO) {
+                                    val map = linkedMapOf<String, String>()
+                                    for (profile in allProfiles.filter { p -> p.imported }) {
+                                        try {
+                                            val yaml = importedDir
+                                                .resolve(profile.uuid.toString())
+                                                .resolve("config.yaml").readText()
+                                            parseNodeServers(yaml).forEach { (n, srv) ->
+                                                if (n !in map) map[n] = srv
+                                            }
+                                        } catch (e: Exception) {
+                                        }
+                                    }
+                                    map
+                                }
+                                if (servers.isEmpty()) {
+                                    design.showToast(
+                                        "没读到节点，先导入并更新订阅再检测",
+                                        ToastDuration.Long
+                                    )
+                                    return@launch
+                                }
+                                val batch = servers.entries.take(60)
+                                design.showToast(
+                                    "开始检测 ${batch.size} 个节点干净度，限速分批约需 ${batch.size * 3 / 2} 秒，期间可正常用",
+                                    ToastDuration.Long
+                                )
+                                val cache = v2.cleanCache().toMutableMap()
+                                var okCount = 0
+                                withContext(Dispatchers.IO) {
+                                    for ((node, server) in batch) {
+                                        try {
+                                            val info = fetchCleanliness(server)
+                                            if (info != null) {
+                                                cache[node] = info
+                                                okCount++
+                                            }
+                                        } catch (e: Exception) {
+                                            // 查不到标未检测，不编分
+                                        }
+                                        delay(1400)
+                                    }
+                                }
+                                v2.saveCleanCache(cache)
+                                design.showToast(
+                                    "干净度检测完成：成功 $okCount/${batch.size}，已缓存本地，列表打开不联网",
+                                    ToastDuration.Long
+                                )
+                                design.requests.trySend(ProxyDesign.Request.ReloadAll)
                             }
                         }
                         is ProxyDesign.Request.RegionFilter -> {
