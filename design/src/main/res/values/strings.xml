@@ -15,7 +15,8 @@
     <string name="direct_mode">Direct (no proxy)</string>
     <string name="rule_mode">Rule (smart routing)</string>
     <string name="global_mode">Global (all via node)</string>
-    <string name="proxy_empty_tips">No groups can be displayed</string>
+    <string name="proxy_empty_tips">No nodes yet. Import a subscription first, then come back.</string>
+    <string name="access_control_container_hint">Apps inside GBox / dual-app containers will not appear separately. Select GBox itself and its apps will use the proxy together.</string>
 
     <string name="profiles">Profiles</string>
     <string name="not_selected">Not selected</string>
