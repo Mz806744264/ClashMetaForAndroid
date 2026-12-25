@@ -340,6 +340,9 @@ fun parseOfflineProxiesDetailed(file: File): OfflineParseResult {
     }
 
     val proxyTypes = LinkedHashMap(raw.proxyTypes)
+    // 主配置本身是 base64/URI 列表订阅时直接抠
+    collectUriNodes(text, proxyTypes)
+    collectBase64Nodes(text, proxyTypes)
     // 节点在 proxy-providers 缓存里时补齐
     collectProviderCache(file.parentFile ?: File("."), proxyTypes)
 
