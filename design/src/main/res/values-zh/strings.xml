@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="launch_name_alpha">小吉加速</string>
+    <string name="application_name_alpha">小吉加速</string>
+    <string name="format_stopped_status">点此连接 · %1$s</string>
+    <string name="format_running_status">已转发 %1$s · %2$s</string>
     <string name="access_control_packages_summary">为应用配置访问权限</string>
     <string name="about">关于</string>
     <string name="access_control_mode">访问控制模式</string>
@@ -20,7 +24,7 @@
     <string name="delete_all_logs">删除所有日志</string>
     <string name="delete_all_logs_warn">所有历史日志将丢失</string>
     <string name="detail">详情</string>
-    <string name="direct_mode">直连模式</string>
+    <string name="direct_mode">直连模式（不走节点）</string>
     <string name="disabled">已禁用</string>
     <string name="dns_hijacking">DNS 劫持</string>
     <string name="dns_hijacking_summary">处理所有 DNS 数据包</string>
@@ -38,7 +42,7 @@
     <string name="format_minutes">%d 分钟</string>
     <string name="format_profile_activated">%s 已激活</string>
     <string name="format_traffic_forwarded">%s 已转发</string>
-    <string name="global_mode">全局模式</string>
+    <string name="global_mode">全局模式（全部走节点）</string>
     <string name="hide_app_icon_title">隐藏应用图标</string>
     <string name="hide_app_icon_desc">可以在拨号盘输入 *#*#252746382#*#* 打开应用</string>
     <string name="hide_from_recents_title">从最近任务隐藏</string>
@@ -65,16 +69,16 @@
     <string name="recently">近期</string>
     <string name="route_system_traffic">自动路由系统流量</string>
     <string name="routing_via_vpn_service">通过 VpnService 自动路由所有系统流量</string>
-    <string name="rule_mode">规则模式</string>
-    <string name="running">运行中</string>
+    <string name="rule_mode">规则模式（国内直连，国外走节点）</string>
+    <string name="running">已连接</string>
     <string name="settings">设置</string>
     <string name="show_traffic">显示流量</string>
     <string name="show_traffic_summary">在通知中自动刷新流量</string>
     <string name="allow_clash_auto_restart">允许 Clash 自动重启</string>
     <string name="auto_restart">自动重启</string>
-    <string name="stopped">已停止</string>
+    <string name="stopped">未连接</string>
     <string name="help">帮助</string>
-    <string name="tap_to_start">点此启动</string>
+    <string name="tap_to_start">点此连接</string>
     <string name="update">更新</string>
     <string name="url">URL</string>
     <string name="vpn_service_options">VpnService 选项</string>
