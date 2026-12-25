@@ -106,6 +106,32 @@
                 app:tabBackground="@android:color/transparent"
                 app:tabMode="scrollable" />
 
+            <TextView
+                android:id="@+id/offline_banner_view"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="?android:windowBackground"
+                android:paddingHorizontal="16dp"
+                android:paddingVertical="8dp"
+                android:textAppearance="@style/TextAppearance.MaterialComponents.Body2"
+                android:visibility="gone" />
+
+            <HorizontalScrollView
+                android:id="@+id/region_filter_scroll"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="?android:windowBackground"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/region_filter_view"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="6dp" />
+            </HorizontalScrollView>
+
             <View
                 android:id="@+id/elevation_view"
                 android:layout_width="match_parent"
