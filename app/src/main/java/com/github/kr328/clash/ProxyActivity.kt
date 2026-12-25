@@ -81,9 +81,9 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                 }
             }
             // 同一节点在多个分组出现只留一条（配置+节点名+类型去重）
-            entries.distinctBy {
-                val parts = it.name.split(SEP)
-                Triple(parts.getOrElse(0) { "" }, parts.getOrElse(2) { it.name }, it.type)
+            entries.distinctBy { entry ->
+                val parts = entry.name.split(SEP)
+                Triple(parts.getOrElse(0) { "" }, parts.getOrElse(2) { entry.name }, entry.type)
             }
         }
         val profileNameByUuid = allProfiles.associate { it.uuid.toString() to it.name }
