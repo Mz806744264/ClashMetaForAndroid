@@ -109,6 +109,23 @@
                     app:subtext="@{profileName != null ? @string/format_profile_activated(profileName) : @string/not_selected}"
                     app:text="@string/profile" />
 
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginVertical="@dimen/main_card_margin_vertical"
+                    android:padding="16dp"
+                    android:text="新手三步：1 导入订阅（点下方配置，粘贴订阅链接）→ 2 选节点（点代理，未启动也能选）→ 3 回到这里点连接"
+                    android:textAppearance="@style/TextAppearance.MaterialComponents.Body1"
+                    android:visibility="@{profileName == null ? View.VISIBLE : View.GONE}" />
+
+                <com.github.kr328.clash.design.view.LargeActionLabel
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginVertical="@dimen/main_label_margin_vertical"
+                    android:onClick="@{() -> self.request(Request.OpenDiagnostics)}"
+                    app:icon="@drawable/ic_baseline_help_center"
+                    app:text="一键诊断" />
+
                 <com.github.kr328.clash.design.view.LargeActionLabel
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
