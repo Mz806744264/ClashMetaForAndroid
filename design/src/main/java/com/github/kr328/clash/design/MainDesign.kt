@@ -28,6 +28,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         OpenRules,
         OpenTraffic,
         OpenDisplay,
+        OpenBackup,
     }
 
     private val binding = DesignMainBinding

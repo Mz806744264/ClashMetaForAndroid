@@ -30,6 +30,12 @@ import com.github.kr328.clash.util.withClash
 import com.github.kr328.clash.util.withProfile
 import com.github.kr328.clash.core.model.ProxySort
 import com.github.kr328.clash.service.util.importedDir
+import com.github.kr328.clash.service.util.pendingDir
+import com.github.kr328.clash.service.model.Profile
+import android.net.Uri
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 import com.github.kr328.clash.util.parseOfflineProxies
 import com.github.kr328.clash.util.parseOfflineProxiesDetailed
 import com.github.kr328.clash.util.*
@@ -102,6 +108,7 @@ class MainActivity : BaseActivity<MainDesign>() {
                         MainDesign.Request.OpenRules -> showCustomRules()
                         MainDesign.Request.OpenTraffic -> showTrafficStats()
                         MainDesign.Request.OpenDisplay -> showDisplayOptions()
+                        MainDesign.Request.OpenBackup -> showBackupDialog()
                     }
                 }
                 if (clashRunning) {
@@ -113,6 +120,138 @@ class MainActivity : BaseActivity<MainDesign>() {
         }
     }
 
+
+    private fun showBackupDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("备份恢复")
+            .setMessage(
+                "导出备份会包含订阅链接和节点配置，属于敏感信息，只存自己手机、不要发给别人。" +
+                    "\n\n卸载重装前先导出，装好新包后导入恢复，配置和节点都在。"
+            )
+            .setPositiveButton("导出备份") { _, _ ->
+                launch { exportBackup() }
+            }
+            .setNegativeButton("导入恢复") { _, _ ->
+                launch { importBackup() }
+            }
+            .setNeutralButton("取消", null)
+            .show()
+    }
+
+    private suspend fun exportBackup() {
+        try {
+            val profiles = withProfile { queryAll() }.filter { it.imported }
+            if (profiles.isEmpty()) {
+                Toast.makeText(this, "还没有已导入的配置，先导入订阅再备份", Toast.LENGTH_LONG).show()
+                return
+            }
+            val uri: Uri? = startActivityForResult(
+                ActivityResultContracts.CreateDocument("application/zip"),
+                "xiaoji-jiasu-backup.zip"
+            )
+            if (uri == null) return
+            withContext(Dispatchers.IO) {
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    ZipOutputStream(out).use { zip ->
+                        val manifest = StringBuilder()
+                        for (profile in profiles) {
+                            val config = importedDir.resolve(profile.uuid.toString())
+                                .resolve("config.yaml")
+                            if (!config.isFile) continue
+                            manifest.append(profile.uuid.toString()).append('\t')
+                                .append(profile.name.replace('\t', ' ')).append('\t')
+                                .append(profile.type.name).append('\t')
+                                .append(profile.source.replace('\t', ' ')).append('\t')
+                                .append(if (profile.active) "1" else "0").append('\n')
+                            zip.putNextEntry(ZipEntry(profile.uuid.toString() + "/config.yaml"))
+                            config.inputStream().use { it.copyTo(zip) }
+                            zip.closeEntry()
+                        }
+                        zip.putNextEntry(ZipEntry("manifest.tsv"))
+                        zip.write(manifest.toString().toByteArray(Charsets.UTF_8))
+                        zip.closeEntry()
+                    }
+                } ?: throw IllegalStateException("打不开保存位置")
+            }
+            Toast.makeText(this, "备份已导出，存好这个文件，含订阅信息不要外发", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "导出失败：${e.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private suspend fun importBackup() {
+        try {
+            val uri: Uri? = startActivityForResult(
+                ActivityResultContracts.GetContent(),
+                "*/*"
+            )
+            if (uri == null) return
+            val entries = withContext(Dispatchers.IO) {
+                val map = mutableMapOf<String, ByteArray>()
+                contentResolver.openInputStream(uri)?.use { input ->
+                    ZipInputStream(input).use { zip ->
+                        var entry = zip.nextEntry
+                        var count = 0
+                        while (entry != null && count < 64) {
+                            val name = entry.name
+                            if (!name.contains("..") &&
+                                (name == "manifest.tsv" || name.endsWith("/config.yaml"))
+                            ) {
+                                val bytes = zip.readBytes()
+                                if (bytes.size <= 16 * 1024 * 1024) map[name] = bytes
+                            }
+                            count++
+                            entry = zip.nextEntry
+                        }
+                    }
+                } ?: throw IllegalStateException("打不开备份文件")
+                map
+            }
+            val manifest = entries["manifest.tsv"]?.toString(Charsets.UTF_8)
+                ?: throw IllegalStateException("这不是小吉加速备份文件")
+            var restored = 0
+            var firstRestored: Profile? = null
+            for (line in manifest.lineSequence()) {
+                if (line.isBlank()) continue
+                val parts = line.split('\t')
+                if (parts.size < 4) continue
+                val configBytes = entries[parts[0] + "/config.yaml"] ?: continue
+                // 恢复为本地文件配置：节点立即可用，不依赖网络重新拉订阅
+                val uuid = withProfile {
+                    create(Profile.Type.File, parts[1], parts[3], null)
+                }
+                withContext(Dispatchers.IO) {
+                    pendingDir.resolve(uuid.toString()).resolve("config.yaml")
+                        .writeBytes(configBytes)
+                }
+                withProfile { commit(uuid, null) }
+                restored++
+                if (firstRestored == null) {
+                    firstRestored = withProfile { queryByUUID(uuid) }
+                }
+                if (parts.getOrNull(4) == "1") {
+                    withProfile { queryByUUID(uuid) }?.let { profile ->
+                        withProfile { setActive(profile) }
+                    }
+                }
+            }
+            if (restored == 0) {
+                Toast.makeText(this, "备份里没有可恢复的配置", Toast.LENGTH_LONG).show()
+            } else {
+                if (withProfile { queryActive() } == null && firstRestored != null) {
+                    withProfile { setActive(firstRestored) }
+                }
+                Toast.makeText(
+                    this,
+                    "已恢复 $restored 个配置，节点可直接看；订阅自动更新需在配置页重新粘贴链接更新",
+                    Toast.LENGTH_LONG
+                ).show()
+                design?.fetch()
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "导入失败：${e.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
+        }
+    }
 
     private suspend fun showDiagnostics() {
         val active = withProfile { queryActive() }
