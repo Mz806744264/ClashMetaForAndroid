@@ -335,11 +335,58 @@ class MainActivity : BaseActivity<MainDesign>() {
             appendLine("防断线泄漏（Kill Switch）：系统设置 → 更多连接/ VPN → 小吉加速 → 打开「始终开启的 VPN」和「无 VPN 时阻断连接」。Mate 70 路径名称可能略有不同，找不到就在设置里搜 VPN。")
         }
 
+        // 自检报告：只读无密钥，Lp 点一次复制粘贴发小吉即可远程判读
+        val selfCheck = try {
+            val nodeNames = withContext(Dispatchers.IO) {
+                val names = linkedSetOf<String>()
+                for (profile in withProfile { queryAll() }.filter { it.imported }) {
+                    parseOfflineProxies(
+                        importedDir.resolve(profile.uuid.toString()).resolve("config.yaml")
+                    )?.proxyTypes?.keys?.let { names.addAll(it) }
+                }
+                names
+            }
+            val regionText = com.github.kr328.clash.design.model.Region
+                .counts(nodeNames).joinToString(" ") { "${it.first}${it.second}" }
+            val version = try {
+                packageManager.getPackageInfo(packageName, 0).versionName
+            } catch (e: Exception) {
+                "未知"
+            }
+            buildString {
+                appendLine("小吉加速自检报告")
+                appendLine("时间：" + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date()))
+                appendLine("版本：$version")
+                appendLine("连接状态：" + if (clashRunning) "已连接" else "未连接")
+                appendLine("模式：$modeText")
+                appendLine("当前配置：" + (active?.name ?: "无"))
+                appendLine("当前节点：" + (selectedNode ?: "未保存选择"))
+                appendLine("节点总数：${nodeNames.size}")
+                appendLine("地区计数：$regionText")
+                appendLine("干净度已检测：${V2Store(this@MainActivity).cleanCache().size} 个")
+                appendLine("分应用：$accessText")
+                appendLine("网络：" + if (networkOk) "正常" else "异常")
+            }.trim()
+        } catch (e: Exception) {
+            "小吉加速自检报告生成失败，先截图发小吉"
+        }
+
         withContext(Dispatchers.Main) {
             AlertDialog.Builder(this@MainActivity)
                 .setTitle("一键诊断")
                 .setMessage(text)
                 .setPositiveButton("知道了", null)
+                .setNeutralButton("复制自检报告") { _, _ ->
+                    val cm = getSystemService(android.content.ClipboardManager::class.java)
+                    cm?.setPrimaryClip(
+                        android.content.ClipData.newPlainText("小吉加速自检报告", selfCheck)
+                    )
+                    Toast.makeText(
+                        this@MainActivity,
+                        "自检报告已复制，粘贴发给小吉即可（无订阅和密码）",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
                 .show()
         }
     }
