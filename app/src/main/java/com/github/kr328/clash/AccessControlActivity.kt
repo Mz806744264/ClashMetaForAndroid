@@ -41,6 +41,9 @@ class AccessControlActivity : BaseActivity<AccessControlDesign>() {
             }
         }
 
+        // 默认显示系统应用，避免 Gemini 等预装应用在列表里找不到；菜单里仍可临时隐藏
+        uiStore.accessControlSystemApp = true
+
         val design = AccessControlDesign(this, uiStore, selected)
 
         setContentDesign(design)
