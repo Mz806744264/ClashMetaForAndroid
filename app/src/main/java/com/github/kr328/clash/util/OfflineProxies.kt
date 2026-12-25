@@ -522,7 +522,7 @@ private fun deepScan(
     val roots = mutableListOf(profileDir)
     // imported/<uuid> -> filesDir 下 processing、pending/<uuid>、clash
     val filesDir = profileDir.parentFile?.parentFile
-    if (filesDir != null) {
+    if (filesDir != null && profileDir.parentFile?.name == "imported") {
         roots.add(filesDir.resolve("processing"))
         roots.add(filesDir.resolve("pending").resolve(profileDir.name))
         roots.add(filesDir.resolve("clash"))
@@ -532,7 +532,10 @@ private fun deepScan(
     for (root in roots) {
         if (!root.isDirectory || budget <= 0) continue
         val files = try {
-            root.walkTopDown().filter { it.isFile }.toList()
+            root.walkTopDown().filter { f ->
+                f.isFile && f.extension.lowercase() in
+                    listOf("", "yaml", "yml", "json", "txt", "conf", "list")
+            }.toList()
         } catch (e: Exception) {
             emptyList()
         }

@@ -60,7 +60,9 @@ class OfflineProxiesTest {
     @Test
     fun missingOrBrokenConfigReturnsNull() {
         assertNull(parseOfflineProxies(File("/nonexistent/config.yaml")))
-        assertNull(parseOfflineProxies(tempConfig("not: [valid")))
+        val brokenDir = java.nio.file.Files.createTempDirectory("broken").toFile()
+        val broken = File(brokenDir, "config.yaml").apply { writeText("not: [valid") }
+        assertNull(parseOfflineProxies(broken))
         assertTrue(true)
     }
 
