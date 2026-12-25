@@ -302,29 +302,6 @@ class MainActivity : BaseActivity<MainDesign>() {
         val day = if (prefs.getString("t_day_key", "") == today) prefs.getLong("t_day", 0) else 0
         val mon = if (prefs.getString("t_month_key", "") == month) prefs.getLong("t_month", 0) else 0
         val max = maxOf(day, mon, 1)
-        val subscriptionDiag = if (active != null && active.imported) {
-            withContext(Dispatchers.IO) {
-                try {
-                    val all = withProfile { queryAll() }.filter { it.imported }
-                    var total = 0
-                    val pairs = mutableListOf<Pair<String, String>>()
-                    for (profile in all) {
-                        val data = parseOfflineProxies(
-                            importedDir.resolve(profile.uuid.toString()).resolve("config.yaml")
-                        )
-                        if (data != null) {
-                            total += data.proxyTypes.size
-                            data.proxyTypes.forEach { (n, t) -> pairs.add(n to t) }
-                        }
-                    }
-                    val dup = duplicateNodeCount(pairs)
-                    "订阅文件：可读，共 " + all.size + " 个配置、" + total + " 个节点" +
-                        if (dup > 0) "，其中同名同类型重复 " + dup + " 个（聚合页已标注配置，不影响使用）" else "，无重复节点"
-                } catch (e: Exception) {
-                    "订阅文件：读取失败，先去配置页更新订阅"
-                }
-            }
-        } else "订阅文件：无"
         val text = buildString {
             appendLine("今日用量：" + formatBytesHuman(day))
             appendLine(trafficBar(day, max))
