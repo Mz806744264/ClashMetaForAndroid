@@ -36,6 +36,7 @@ class ProxyDesign(
 
         data class PatchMode(val mode: TunnelState.Mode?) : Request()
         data class RegionFilter(val region: String) : Request()
+        data class ProfileFilter(val profile: String) : Request()
         data class Reload(val index: Int) : Request()
         data class Select(val index: Int, val name: String) : Request()
         data class UrlTest(val index: Int) : Request()
@@ -105,6 +106,37 @@ class ProxyDesign(
                     }
                     setOnClickListener {
                         requests.trySend(Request.RegionFilter(region))
+                    }
+                }
+                val params = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                params.marginEnd = dp(4)
+                container.addView(chip, params)
+            }
+        }
+    }
+
+    suspend fun setProfileFilter(profiles: List<Pair<String, Int>>, selected: String) {
+        withContext(Dispatchers.Main) {
+            val container = binding.profileFilterView
+            container.removeAllViews()
+            val density = context.resources.displayMetrics.density
+            fun dp(v: Int) = (v * density).toInt()
+            profiles.forEach { (profile, count) ->
+                val chip = TextView(context).apply {
+                    text = "$profile $count"
+                    textSize = 13f
+                    setPadding(dp(12), dp(6), dp(12), dp(6))
+                    isClickable = true
+                    isFocusable = true
+                    if (profile == selected) {
+                        typeface = Typeface.DEFAULT_BOLD
+                        setTextColor(context.resolveThemedColor(com.google.android.material.R.attr.colorPrimary))
+                    }
+                    setOnClickListener {
+                        requests.trySend(Request.ProfileFilter(profile))
                     }
                 }
                 val params = android.widget.LinearLayout.LayoutParams(
