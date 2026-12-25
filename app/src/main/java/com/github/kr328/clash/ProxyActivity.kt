@@ -13,7 +13,7 @@ import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.service.util.importedDir
 import com.github.kr328.clash.util.V2Store
 import com.github.kr328.clash.util.fetchCleanliness
-import com.github.kr328.clash.util.parseNodeServers
+import com.github.kr328.clash.util.parseNodeServersDeep
 import com.github.kr328.clash.util.parseOfflineProxies
 import com.github.kr328.clash.util.parseOfflineProxiesDetailed
 import com.github.kr328.clash.util.smartScore
@@ -149,7 +149,9 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
         fun visible(proxy: Proxy, index: Int): Boolean {
             val regionOk = Region.matches(proxy.title, regionFilter) ||
                 Region.matches(proxy.name, regionFilter)
+            // 配置筛选只作用于聚合页；分组页与地区计数同源，不被配置筛选筛空
             val profileOk = profileFilter == ALL_PROFILES_FILTER ||
+                !(offset > 0 && index == 0) ||
                 profileOf(proxy, index) == profileFilter
             return regionOk && profileOk
         }
@@ -166,21 +168,41 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                 if (offset > 0 && index == 0)
                     proxy.name.split(SEP).getOrElse(2) { proxy.name }
                 else proxy.name
+            // 当前节点：运行中取各分组 now（聚合页跨组标记），离线取已保存选择
+            val currentNodes = states.map { it.now }
+                .filter { it.isNotEmpty() && it != "?" }.toSet()
+            fun isCurrent(proxy: Proxy): Boolean {
+                val node = nodeName(proxy)
+                return if (offset > 0 && index == 0) node in currentNodes
+                else proxy.name == states.getOrNull(index)?.now || node in currentNodes
+            }
             val decorated = list.map { proxy ->
                 val node = nodeName(proxy)
                 val clean = cache[node]
                 val delay = if (offset > 0 && index == 0)
                     aggregateDelays[node] ?: proxy.delay else proxy.delay
+                val current = isCurrent(proxy)
+                val marker = when {
+                    current && !offline -> "● 使用中 · "
+                    current -> "○ 已选 · "
+                    else -> ""
+                }
+                val delayText = when {
+                    delay in 1..10_000 -> " · 延迟 ${delay}ms"
+                    current && !offline -> " · 延迟未测"
+                    else -> ""
+                }
                 proxy.copy(
-                    title = (if (node in fav) "★ " else "") + proxy.title,
-                    // 副标题只留类型+干净度，避免长分组名把「未检测」截掉
+                    title = marker + (if (node in fav) "★ " else "") + proxy.title,
+                    // 副标题只留类型+干净度+延迟，避免长分组名把标记截掉
                     subtitle = proxy.type + " · " +
-                        (clean?.label() ?: "干净度未检测"),
+                        (clean?.label() ?: "干净度未检测") + delayText,
                     delay = delay
                 )
             }
             return decorated.sortedWith(
-                compareByDescending<Proxy> { nodeName(it) in fav }
+                compareByDescending<Proxy> { isCurrent(it) }
+                    .thenByDescending { nodeName(it) in fav }
                     .thenBy { if (it.delay > 0) it.delay else Int.MAX_VALUE }
             )
         }
@@ -391,28 +413,50 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                 }
                                 offline -> {
                                     val group = offlineData?.groups?.getOrNull(idx - offset)
-                                    if (group != null) {
-                                        val state = states[idx]
-                                        if (state.now == "?") {
-                                            state.now = group.members.firstOrNull() ?: "?"
-                                        }
-                                        val all = group.members.map { member ->
-                                            val type = offlineData.proxyTypes[member]
-                                                ?: if (member in listOf("DIRECT", "REJECT"))
-                                                    "内置" else "分组"
-                                            Proxy(member, member, type, type, 0, false)
-                                        }
-                                        fullProxies[idx] = all
-                                        selectableFlags[idx] =
-                                            group.type.equals("select", ignoreCase = true)
-                                        design.updateGroup(
-                                            idx,
-                                            decorate(all.filter { p -> visible(p, idx) }, idx),
-                                            selectableFlags[idx],
-                                            state,
-                                            unorderedStates
+                                    // 与地区计数同源：分组名单为空时用聚合节点兜底，不空白
+                                    val members = group?.members?.takeIf { it.isNotEmpty() }
+                                        ?: aggregate.map {
+                                            it.name.split(SEP).getOrElse(2) { "" }
+                                        }.filter { it.isNotEmpty() }.distinct()
+                                    val state = states[idx]
+                                    val all = members.map { member ->
+                                        val type = offlineData?.proxyTypes?.get(member)
+                                            ?: aggregate.firstOrNull {
+                                                it.name.split(SEP).getOrElse(2) { "" } == member
+                                            }?.type
+                                            ?: if (member in listOf("DIRECT", "REJECT"))
+                                                "内置" else "分组"
+                                        Proxy(member, member, type, type, 0, false)
+                                    }
+                                    fullProxies[idx] = all
+                                    selectableFlags[idx] =
+                                        group?.type?.equals("select", ignoreCase = true) ?: true
+                                    var shown = all.filter { p -> visible(p, idx) }
+                                    if (shown.isEmpty() && all.isNotEmpty() &&
+                                        regionFilter != Region.ALL
+                                    ) {
+                                        regionFilter = Region.ALL
+                                        uiStore.proxyRegionFilter = Region.ALL
+                                        refreshChips()
+                                        shown = all
+                                        design.showToast(
+                                            "地区筛选把这个页签筛空了，已重置为全部地区",
+                                            ToastDuration.Long
                                         )
                                     }
+                                    if (shown.isEmpty()) {
+                                        design.showToast(
+                                            "这个页签没有节点，点「全部订阅」看全部节点",
+                                            ToastDuration.Long
+                                        )
+                                    }
+                                    design.updateGroup(
+                                        idx,
+                                        decorate(shown, idx),
+                                        selectableFlags[idx],
+                                        state,
+                                        unorderedStates
+                                    )
                                 }
                                 else -> {
                                     launch {
@@ -432,6 +476,12 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                             unorderedStates
                                         )
                                         refreshChips()
+                                        // 聚合页同步当前节点标记
+                                        if (offset > 0) {
+                                            design.requests.trySend(
+                                                ProxyDesign.Request.Reload(0)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -662,14 +712,15 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                         }
                         ProxyDesign.Request.DetectClean -> {
                             launch {
+                                // 与节点列表共用同一深扫结果（含 provider 缓存/payload/URI）
                                 val servers = withContext(Dispatchers.IO) {
                                     val map = linkedMapOf<String, String>()
                                     for (profile in allProfiles.filter { p -> p.imported }) {
                                         try {
-                                            val yaml = importedDir
-                                                .resolve(profile.uuid.toString())
-                                                .resolve("config.yaml").readText()
-                                            parseNodeServers(yaml).forEach { (n, srv) ->
+                                            parseNodeServersDeep(
+                                                importedDir.resolve(profile.uuid.toString())
+                                                    .resolve("config.yaml")
+                                            ).forEach { (n, srv) ->
                                                 if (n !in map) map[n] = srv
                                             }
                                         } catch (e: Exception) {
@@ -679,12 +730,24 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                 }
                                 if (servers.isEmpty()) {
                                     design.showToast(
-                                        "没读到节点，先导入并更新订阅再检测",
+                                        if (aggregate.isEmpty())
+                                            "没读到节点，先导入并更新订阅再检测"
+                                        else
+                                            "节点在列表里，但服务器地址读不到，干净度没法查；先更新一次订阅再试",
                                         ToastDuration.Long
                                     )
                                     return@launch
                                 }
-                                val batch = servers.entries.take(60)
+                                // 按列表顺序、未检测优先，单批 60 限速
+                                val listOrder = aggregate.map {
+                                    it.name.split(SEP).getOrElse(2) { "" }
+                                }.filter { it.isNotEmpty() }.distinct()
+                                val cache0 = v2.cleanCache()
+                                val ordered = (listOrder.filter { it in servers } +
+                                    servers.keys.filter { it !in listOrder })
+                                    .sortedBy { if (it in cache0) 1 else 0 }
+                                val batch = ordered.take(60)
+                                    .map { it to servers.getValue(it) }
                                 design.showToast(
                                     "开始检测 ${batch.size} 个节点干净度，限速分批约需 ${batch.size * 3 / 2} 秒，期间可正常用",
                                     ToastDuration.Long

@@ -23,6 +23,21 @@ class ProxyPageAdapter(
     private val factory = ProxyPageFactory(config)
     private var parent: RecyclerView? = null
 
+    // 顶部筛选条实际高度（不含系统 insets），由 ProxyDesign 按头部布局动态下发，
+    // 避免横幅/筛选 chips 把节点第一排压住
+    private var topInset: Int = -1
+    private val pageViews = mutableListOf<java.lang.ref.WeakReference<RecyclerView>>()
+
+    fun setTopInset(value: Int) {
+        if (value == topInset) return
+        topInset = value
+        pageViews.forEach { ref ->
+            ref.get()?.setPaddingRelative(
+                0, surface.insets.top + value, 0, surface.insets.bottom
+            )
+        }
+    }
+
     val states = List(adapters.size) { ProxyPageState() }
 
     suspend fun updateAdapter(
@@ -61,7 +76,11 @@ class ProxyPageAdapter(
         val toolbarHeight = config.context.getPixels(R.dimen.toolbar_height)
         val tabHeight = config.context.getPixels(R.dimen.tab_layout_height)
 
-        holder.recyclerView.bindInsets(surface, toolbarHeight + tabHeight)
+        holder.recyclerView.bindInsets(
+            surface,
+            if (topInset >= 0) topInset else toolbarHeight + tabHeight
+        )
+        pageViews.add(java.lang.ref.WeakReference(holder.recyclerView))
         holder.recyclerView.addScrolledToBottomObserver { view, bottom ->
             val position = view.position
             val state = states[position]

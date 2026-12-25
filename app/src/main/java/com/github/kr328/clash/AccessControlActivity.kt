@@ -10,6 +10,7 @@ import androidx.core.content.getSystemService
 import com.github.kr328.clash.design.AccessControlDesign
 import com.github.kr328.clash.design.model.AppInfo
 import com.github.kr328.clash.design.util.toAppInfo
+import com.github.kr328.clash.service.model.AccessControlMode
 import com.github.kr328.clash.service.store.ServiceStore
 import com.github.kr328.clash.util.startClashService
 import com.github.kr328.clash.util.stopClashService
@@ -47,6 +48,19 @@ class AccessControlActivity : BaseActivity<AccessControlDesign>() {
         val design = AccessControlDesign(this, uiStore, selected)
 
         setContentDesign(design)
+
+        // 顶部明示当前模式与勾选含义；模式在设置里改，卸载重装会重置为全部走代理
+        design.setModeHint(
+            when (service.accessControlMode) {
+                AccessControlMode.AcceptAll ->
+                    "当前模式：全部应用走代理。没勾选的应用也会走代理；" +
+                        "想只让勾选的走，去设置里改分应用模式。卸载重装后会重置回这个模式。"
+                AccessControlMode.AcceptSelected ->
+                    "当前模式：仅勾选的应用走代理（已勾 ${selected.size} 个），没勾的不走。"
+                AccessControlMode.DenySelected ->
+                    "当前模式：勾选的应用不走代理（已勾 ${selected.size} 个），其余应用走代理。"
+            }
+        )
 
         design.requests.send(AccessControlDesign.Request.ReloadApps)
 

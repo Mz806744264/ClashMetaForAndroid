@@ -261,6 +261,16 @@ class ProxyDesign(
                 tab.text = groupNames[index]
             }.attach()
 
+            // 头部（标题+页签+横幅+筛选条）实际高度下发给列表顶部留白，第一排不被遮
+            binding.headerContainer.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+                val headerHeight = bottom - top
+                if (headerHeight > 0) {
+                    adapter.setTopInset(
+                        (headerHeight - surface.insets.top).coerceAtLeast(0)
+                    )
+                }
+            }
+
             val initialPosition = groupNames.indexOf(uiStore.proxyLastGroup)
 
             binding.pagesView.post {

@@ -73,6 +73,12 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         }
     }
 
+    suspend fun setAccessInfo(info: String?) {
+        withContext(Dispatchers.Main) {
+            binding.accessInfo = info
+        }
+    }
+
     suspend fun setHasProviders(has: Boolean) {
         withContext(Dispatchers.Main) {
             binding.hasProviders = has

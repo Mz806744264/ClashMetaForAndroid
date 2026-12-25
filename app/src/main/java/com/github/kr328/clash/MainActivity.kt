@@ -357,6 +357,19 @@ class MainActivity : BaseActivity<MainDesign>() {
         setMode(state.mode)
         setHasProviders(providers.isNotEmpty())
 
+        // 分应用当前模式大白话：没勾也走代理时必须明说，防误解
+        val accessStore = ServiceStore(this@MainActivity)
+        setAccessInfo(
+            when (accessStore.accessControlMode) {
+                AccessControlMode.AcceptAll ->
+                    "当前：全部应用走代理（没勾选的应用也走）"
+                AccessControlMode.AcceptSelected ->
+                    "当前：仅勾选的 ${accessStore.accessControlPackages.size} 个应用走代理"
+                AccessControlMode.DenySelected ->
+                    "当前：勾选的 ${accessStore.accessControlPackages.size} 个不走代理，其余走"
+            }
+        )
+
         val active = withProfile { queryActive() }
         setProfileName(active?.name)
 

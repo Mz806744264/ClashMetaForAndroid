@@ -523,18 +523,7 @@ private fun deepScan(
     groupsOut: MutableList<OfflineGroup>,
 ): List<ScannedFile> {
     val profileDir = configFile.parentFile ?: File(".")
-    // 配置直接放在系统临时目录时不深扫，避免扫到无关文件
-    if (profileDir.absolutePath == File(System.getProperty("java.io.tmpdir") ?: "").absolutePath) {
-        return emptyList()
-    }
-    val roots = mutableListOf(profileDir)
-    // imported/<uuid> -> filesDir 下 processing、pending/<uuid>、clash
-    val filesDir = profileDir.parentFile?.parentFile
-    if (filesDir != null && profileDir.parentFile?.name == "imported") {
-        roots.add(filesDir.resolve("processing"))
-        roots.add(filesDir.resolve("pending").resolve(profileDir.name))
-        roots.add(filesDir.resolve("clash"))
-    }
+    val roots = scanRoots(configFile)
     val scanned = mutableListOf<ScannedFile>()
     var budget = 128
     for (root in roots) {
@@ -601,4 +590,160 @@ private fun buildDiagnostic(scanned: List<ScannedFile>): String {
     }
     if (scanned.size > 40) sb.appendLine("…还有 ${scanned.size - 40} 个文件")
     return sb.toString().trim()
+}
+
+/** 深扫描根目录：与节点列表同一套（profile + processing/pending/clash）。 */
+private fun scanRoots(configFile: File): List<File> {
+    val profileDir = configFile.parentFile ?: File(".")
+    // 配置直接放在系统临时目录时不深扫，避免扫到无关文件
+    if (profileDir.absolutePath == File(System.getProperty("java.io.tmpdir") ?: "").absolutePath) {
+        return emptyList()
+    }
+    val roots = mutableListOf(profileDir)
+    val filesDir = profileDir.parentFile?.parentFile
+    if (filesDir != null && profileDir.parentFile?.name == "imported") {
+        roots.add(filesDir.resolve("processing"))
+        roots.add(filesDir.resolve("pending").resolve(profileDir.name))
+        roots.add(filesDir.resolve("clash"))
+    }
+    return roots
+}
+
+/** 从任意文本抠节点名 -> 服务器地址（块式/流式/payload/URI/base64）。仅内存使用，不落盘不显示。 */
+private fun collectServersFromText(text: String, into: MutableMap<String, String>) {
+    // 流式对象 {name: ..., server: ...}
+    var depth = 0
+    var start = -1
+    for (i in text.indices) {
+        when (text[i]) {
+            '{' -> { if (depth == 0) start = i; depth++ }
+            '}' -> {
+                depth--
+                if (depth == 0 && start >= 0) {
+                    val obj = text.substring(start, i + 1)
+                    val name = flowField(obj, "name")
+                    val server = flowField(obj, "server")
+                    if (!name.isNullOrEmpty() && !server.isNullOrEmpty() && name !in into) {
+                        into[name] = server
+                    }
+                    start = -1
+                }
+            }
+        }
+    }
+    // 块式列表项：- name: / server: 任意顺序，payload 段同样适用
+    var curName: String? = null
+    var curServer: String? = null
+    fun flush() {
+        val n = curName; val s = curServer
+        if (!n.isNullOrEmpty() && !s.isNullOrEmpty() && n !in into) into[n] = s
+        curName = null; curServer = null
+    }
+    fun fieldOf(line: String, field: String): String? {
+        val prefixes = listOf("$field:", "\"$field\":", "'$field':")
+        val hit = prefixes.firstOrNull { line.startsWith(it) } ?: return null
+        return cleanYamlScalar(line.substring(hit.length))
+    }
+    for (raw0 in text.lineSequence()) {
+        val raw = raw0.trimStart('\uFEFF').replace("\t", "  ")
+        val line = raw.trim()
+        if (line.isEmpty() || line.startsWith("#")) continue
+        val indent = raw.length - raw.trimStart().length
+        if (indent == 0 && !line.startsWith("-") && line.contains(':')) { flush(); continue }
+        if (line.startsWith("-")) {
+            flush()
+            var rest = line.removePrefix("-").trim()
+            if (rest.startsWith("&")) rest = rest.substringAfter(' ', "").trim()
+            fieldOf(rest, "name")?.let { curName = it }
+            fieldOf(rest, "server")?.let { curServer = it }
+            continue
+        }
+        fieldOf(line, "name")?.let { if (curName == null) curName = it }
+        fieldOf(line, "server")?.let { if (curServer == null) curServer = it }
+    }
+    flush()
+    // URI 列表：抠 host（内部使用）
+    val schemes = listOf("ss", "ssr", "vmess", "vless", "trojan", "hysteria2", "hy2", "tuic", "socks5")
+    for (raw in text.lineSequence()) {
+        val line = raw.trim()
+        val scheme = schemes.firstOrNull { line.startsWith("$it://") } ?: continue
+        var name: String? = null
+        var host: String? = null
+        if (scheme == "vmess") {
+            try {
+                val b64 = line.removePrefix("vmess://").substringBefore('#')
+                val json = String(java.util.Base64.getMimeDecoder().decode(b64))
+                name = Regex("\"ps\"\\s*:\\s*\"([^\"]*)\"").find(json)?.groupValues?.get(1)
+                host = Regex("\"add\"\\s*:\\s*\"([^\"]*)\"").find(json)?.groupValues?.get(1)
+            } catch (e: Exception) {
+            }
+        }
+        if (host.isNullOrEmpty()) {
+            val authority = line.substringAfter("://").substringBefore('/')
+                .substringBefore('?').substringBefore('#').substringAfterLast('@')
+            host = if (authority.startsWith("[")) {
+                authority.substringAfter('[').substringBefore(']')
+            } else authority.substringBefore(':')
+        }
+        if (name.isNullOrEmpty() && line.contains('#')) {
+            name = try {
+                java.net.URLDecoder.decode(line.substringAfterLast('#'), "UTF-8")
+            } catch (e: Exception) {
+                line.substringAfterLast('#')
+            }
+        }
+        if (!name.isNullOrEmpty() && !host.isNullOrEmpty() && name !in into) into[name] = host
+    }
+    // 整段 base64 订阅解码递归
+    val compact = text.replace(Regex("\\s"), "")
+    if (compact.length >= 40 && compact.matches(Regex("[A-Za-z0-9+/=_-]+"))) {
+        try {
+            val decoded = String(java.util.Base64.getMimeDecoder().decode(compact))
+            if (decoded != text) collectServersFromText(decoded, into)
+        } catch (e: Exception) {
+        }
+    }
+}
+
+/**
+ * 干净度专用：与节点列表共用同一深扫范围抠服务器地址。
+ * 节点在 provider 缓存/payload/URI 里时也能读到，不再只认 config.yaml 的 proxies 段。
+ * 返回值仅供手动检测时内存使用，绝不落盘/进日志/显示。
+ */
+fun parseNodeServersDeep(configFile: File): Map<String, String> {
+    val into = linkedMapOf<String, String>()
+    val profileDir = configFile.parentFile ?: File(".")
+    val files = mutableListOf<File>()
+    if (configFile.isFile) files.add(configFile)
+    var budget = 128
+    for (rootDir in scanRoots(configFile)) {
+        if (!rootDir.isDirectory) continue
+        try {
+            rootDir.walkTopDown().filter { f ->
+                f.isFile && f.extension.lowercase() in
+                    listOf("", "yaml", "yml", "json", "txt", "conf", "list")
+            }.sortedByDescending { it.length() }.forEach { f ->
+                if (f.absolutePath != configFile.absolutePath) files.add(f)
+            }
+        } catch (e: Exception) {
+        }
+    }
+    for (f in files) {
+        if (budget <= 0) break
+        if (f.length() !in 1..(8 * 1024 * 1024)) continue
+        budget--
+        val text = try { f.readText() } catch (e: Exception) { continue }
+        if (text.contains('\u0000')) continue
+        collectServersFromText(text, into)
+        // provider path 指向的文件
+        for (path in parseYamlText(text).providerPaths) {
+            val target = if (path.startsWith("/")) File(path)
+            else profileDir.resolve(path.removePrefix("./"))
+            if (target.isFile && target.length() in 1..(8 * 1024 * 1024)) {
+                try { collectServersFromText(target.readText(), into) } catch (e: Exception) {
+                }
+            }
+        }
+    }
+    return into
 }

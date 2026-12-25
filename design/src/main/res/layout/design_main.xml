@@ -29,6 +29,9 @@
         <variable
             name="hasProviders"
             type="boolean" />
+        <variable
+            name="accessInfo"
+            type="String" />
 
         <import type="android.view.View" />
         <import type="com.github.kr328.clash.design.MainDesign.Request" />
@@ -134,6 +137,7 @@
                     android:layout_marginVertical="@dimen/main_label_margin_vertical"
                     android:onClick="@{() -> self.request(Request.OpenAccessControl)}"
                     app:icon="@drawable/ic_baseline_extension"
+                    app:subtext="@{accessInfo}"
                     app:text="分应用（选哪些应用走代理）" />
 
                 <com.github.kr328.clash.design.view.LargeActionLabel

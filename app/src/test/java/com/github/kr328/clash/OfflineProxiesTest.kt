@@ -1,6 +1,7 @@
 package com.github.kr328.clash
 
 import com.github.kr328.clash.util.parseOfflineProxies
+import com.github.kr328.clash.util.parseNodeServersDeep
 import com.github.kr328.clash.util.parseOfflineProxiesDetailed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -223,5 +224,46 @@ class OfflineProxiesTest {
         assertTrue(result.diagnostic!!.contains("mixed-port"))
         assertFalse(result.diagnostic!!.contains("topsecretvalue"))
         assertFalse(result.diagnostic!!.contains("7890"))
+    }
+
+    @Test
+    fun deepServersFromProviderCachePayloadAndUri() {
+        // 节点不在 config.yaml 的 proxies 段，而在 provider 缓存 payload 里：
+        // 列表深扫能看到，干净度深扫必须同样读到 server（fix5 回归）
+        val dir = java.nio.file.Files.createTempDirectory("profile5").toFile()
+        val config = File(dir, "config.yaml")
+        config.writeText(
+            "proxy-providers:\n  sub:\n    type: http\n" +
+                "    url: https://example.com/secret-sub\n    path: ./providers/sub.yaml\n" +
+                "proxy-groups:\n  - name: 选择\n    type: select\n    use: [sub]\n"
+        )
+        val providers = File(dir, "providers").apply { mkdirs() }
+        File(providers, "sub.yaml").writeText(
+            "payload:\n" +
+                "  - name: 香港C01\n    type: hysteria2\n    server: hk1.example.com\n    port: 443\n" +
+                "  - {name: 日本C01, type: ss, server: jp1.example.com, port: 8388}\n" +
+                "  - server: us1.example.com\n    name: 美国C01\n    type: trojan\n"
+        )
+        val data = parseOfflineProxies(config)
+        assertNotNull(data)
+        assertEquals(3, data!!.totalProxies)
+
+        val servers = parseNodeServersDeep(config)
+        assertEquals("hk1.example.com", servers["香港C01"])
+        assertEquals("jp1.example.com", servers["日本C01"])
+        assertEquals("us1.example.com", servers["美国C01"])
+        // 干净度按列表节点名取 server，全部命中
+        assertTrue(data.proxyTypes.keys.all { it in servers })
+
+        // URI 列表订阅同样抠 host
+        val uriDir = java.nio.file.Files.createTempDirectory("profile6").toFile()
+        val uriCfg = File(uriDir, "config.yaml")
+        uriCfg.writeText(
+            "ss://YWVz@sg1.example.com:8388#新加坡U01\n" +
+                "trojan://pass@kr1.example.com:443#韩国U01\n"
+        )
+        val uriServers = parseNodeServersDeep(uriCfg)
+        assertEquals("sg1.example.com", uriServers["新加坡U01"])
+        assertEquals("kr1.example.com", uriServers["韩国U01"])
     }
 }

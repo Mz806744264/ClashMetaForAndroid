@@ -50,6 +50,12 @@ class AccessControlDesign(
         }
     }
 
+    suspend fun setModeHint(text: String) {
+        withContext(Dispatchers.Main) {
+            binding.modeHintView.text = text
+        }
+    }
+
     suspend fun rebindAll() {
         withContext(Dispatchers.Main) {
             adapter.rebindAll()
@@ -64,6 +70,15 @@ class AccessControlDesign(
         binding.mainList.recyclerList.also {
             it.bindAppBarElevation(binding.activityBarLayout)
             it.applyLinearAdapter(context, adapter)
+        }
+
+        // 模式横幅实际高度下发列表顶部留白，第一排应用不被遮
+        binding.modeBanner.addOnLayoutChangeListener { _, _, _, _, bottom, _, _, _, _ ->
+            if (bottom > 0) {
+                binding.mainList.recyclerList.setPaddingRelative(
+                    0, bottom, 0, surface.insets.bottom
+                )
+            }
         }
 
         binding.menuView.setOnClickListener {

@@ -21,16 +21,29 @@
             layout="@layout/common_recycler_list"
             app:insets="@{self.surface.insets}" />
 
-        <TextView
+        <LinearLayout
+            android:id="@+id/mode_banner"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="top"
             android:layout_marginTop="72dp"
             android:background="?android:windowBackground"
+            android:orientation="vertical"
             android:paddingHorizontal="16dp"
-            android:paddingVertical="8dp"
-            android:text="@string/access_control_container_hint"
-            android:textAppearance="@style/TextAppearance.MaterialComponents.Body2" />
+            android:paddingVertical="8dp">
+
+            <TextView
+                android:id="@+id/mode_hint_view"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textAppearance="@style/TextAppearance.MaterialComponents.Body1" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/access_control_container_hint"
+                android:textAppearance="@style/TextAppearance.MaterialComponents.Body2" />
+        </LinearLayout>
 
         <com.github.kr328.clash.design.view.ActivityBarLayout
             android:id="@+id/activity_bar_layout"
