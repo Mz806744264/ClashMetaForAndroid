@@ -15,7 +15,14 @@ import androidx.core.graphics.drawable.IconCompat
 import com.github.kr328.clash.common.constants.Intents
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.common.util.ticker
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import androidx.appcompat.app.AlertDialog
 import com.github.kr328.clash.design.MainDesign
+import com.github.kr328.clash.service.data.SelectionDao
+import com.github.kr328.clash.service.model.AccessControlMode
+import com.github.kr328.clash.service.store.ServiceStore
+import kotlinx.coroutines.Dispatchers
 import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.util.startClashService
 import com.github.kr328.clash.util.stopClashService
@@ -77,6 +84,8 @@ class MainActivity : BaseActivity<MainDesign>() {
                             startActivity(HelpActivity::class.intent)
                         MainDesign.Request.OpenAbout ->
                             design.showAbout(queryAppVersionName())
+                        MainDesign.Request.OpenDiagnostics ->
+                            showDiagnostics()
                     }
                 }
                 if (clashRunning) {
@@ -85,6 +94,71 @@ class MainActivity : BaseActivity<MainDesign>() {
                     }
                 }
             }
+        }
+    }
+
+
+    private suspend fun showDiagnostics() {
+        val active = withProfile { queryActive() }
+        val store = ServiceStore(this)
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val caps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        val networkOk = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        val vpnOn = cm?.allNetworks?.any { network ->
+            cm.getNetworkCapabilities(network)
+                ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        } == true
+        val selectedNode = if (active != null) {
+            withContext(Dispatchers.IO) {
+                try {
+                    SelectionDao().querySelections(active.uuid)
+                        .firstOrNull()?.selected
+                } catch (e: Exception) {
+                    null
+                }
+            }
+        } else null
+        val modeText = if (clashRunning) {
+            try {
+                when (withClash { queryTunnelState() }.mode.name) {
+                    "Rule" -> "规则模式（国内直连，国外走节点）"
+                    "Global" -> "全局模式（全部走节点）"
+                    "Direct" -> "直连模式（不走节点）"
+                    else -> "未知"
+                }
+            } catch (e: Exception) {
+                "读取失败"
+            }
+        } else "未启动"
+        val accessText = when (store.accessControlMode) {
+            AccessControlMode.AcceptAll -> "未开启（全部应用走代理）"
+            AccessControlMode.AcceptSelected ->
+                "仅勾选应用走代理（已勾 ${store.accessControlPackages.size} 个）"
+            AccessControlMode.DenySelected ->
+                "勾选应用不走代理（已勾 ${store.accessControlPackages.size} 个）"
+        }
+
+        val text = buildString {
+            appendLine("订阅导入：" + if (active?.imported == true) "正常" else "异常，还没导入订阅，先去配置页导入")
+            appendLine("当前配置：" + (active?.name ?: "无"))
+            appendLine("选中节点：" + (selectedNode ?: "未保存选择（启动后按配置默认节点）") + "，测速结果未测（进代理页点测速）")
+            appendLine("VPN 运行：" + if (clashRunning) "正常，正在运行" else "未启动，点首页连接按钮启动")
+            appendLine("系统 VPN 状态：" + if (vpnOn) "检测到 VPN 通道" else "未检测到 VPN 通道")
+            appendLine("模式：$modeText")
+            appendLine("分应用：$accessText")
+            appendLine("网络：" + if (networkOk) "正常，设备已联网" else "异常，设备没联网，先检查 WiFi/流量")
+            appendLine("DNS 劫持设置：" + if (store.dnsHijacking) "开" else "关" + "（仅当前设置，实际防泄漏未核实）")
+            appendLine("IPv6 设置：" + if (store.allowIpv6) "允许" else "不允许" + "（仅当前设置，实际防泄漏未核实）")
+            appendLine()
+            appendLine("防断线泄漏（Kill Switch）：系统设置 → 更多连接/ VPN → 小吉加速 → 打开「始终开启的 VPN」和「无 VPN 时阻断连接」。Mate 70 路径名称可能略有不同，找不到就在设置里搜 VPN。")
+        }
+
+        withContext(Dispatchers.Main) {
+            AlertDialog.Builder(this@MainActivity)
+                .setTitle("一键诊断")
+                .setMessage(text)
+                .setPositiveButton("知道了", null)
+                .show()
         }
     }
 
