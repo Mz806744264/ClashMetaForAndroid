@@ -3,6 +3,8 @@ package com.github.kr328.clash.design
 import android.content.Context
 import android.content.res.ColorStateList
 import android.view.View
+import android.graphics.Typeface
+import android.widget.TextView
 import android.widget.Toast
 import androidx.viewpager2.widget.ViewPager2
 import com.github.kr328.clash.core.model.Proxy
@@ -33,6 +35,7 @@ class ProxyDesign(
         object ReLaunch : Request()
 
         data class PatchMode(val mode: TunnelState.Mode?) : Request()
+        data class RegionFilter(val region: String) : Request()
         data class Reload(val index: Int) : Request()
         data class Select(val index: Int, val name: String) : Request()
         data class UrlTest(val index: Int) : Request()
@@ -80,6 +83,45 @@ class ProxyDesign(
     suspend fun requestRedrawVisible() {
         withContext(Dispatchers.Main) {
             adapter.requestRedrawVisible()
+        }
+    }
+
+    suspend fun setRegionFilter(regions: List<Pair<String, Int>>, selected: String) {
+        withContext(Dispatchers.Main) {
+            val container = binding.regionFilterView
+            container.removeAllViews()
+            val density = context.resources.displayMetrics.density
+            fun dp(v: Int) = (v * density).toInt()
+            regions.forEach { (region, count) ->
+                val chip = TextView(context).apply {
+                    text = "$region $count"
+                    textSize = 13f
+                    setPadding(dp(12), dp(6), dp(12), dp(6))
+                    isClickable = true
+                    isFocusable = true
+                    if (region == selected) {
+                        typeface = Typeface.DEFAULT_BOLD
+                        setTextColor(context.resolveThemedColor(com.google.android.material.R.attr.colorPrimary))
+                    }
+                    setOnClickListener {
+                        requests.trySend(Request.RegionFilter(region))
+                    }
+                }
+                val params = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                params.marginEnd = dp(4)
+                container.addView(chip, params)
+            }
+        }
+    }
+
+    suspend fun showOfflineBanner(message: String) {
+        withContext(Dispatchers.Main) {
+            binding.offlineBannerView.text = message
+            binding.offlineBannerView.visibility = View.VISIBLE
+            binding.urlTestFloatView.visibility = View.GONE
         }
     }
 
