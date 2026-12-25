@@ -31,8 +31,16 @@ import com.github.kr328.clash.util.withProfile
 import com.github.kr328.clash.core.model.ProxySort
 import com.github.kr328.clash.service.util.importedDir
 import com.github.kr328.clash.util.parseOfflineProxies
+import com.github.kr328.clash.util.*
+import android.widget.EditText
+import android.widget.Toast
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.github.kr328.clash.core.bridge.*
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
@@ -90,6 +98,9 @@ class MainActivity : BaseActivity<MainDesign>() {
                             showDiagnostics()
                         MainDesign.Request.OpenAccessControl ->
                             startActivity(AccessControlActivity::class.intent)
+                        MainDesign.Request.OpenRules -> showCustomRules()
+                        MainDesign.Request.OpenTraffic -> showTrafficStats()
+                        MainDesign.Request.OpenDisplay -> showDisplayOptions()
                     }
                 }
                 if (clashRunning) {
@@ -142,8 +153,33 @@ class MainActivity : BaseActivity<MainDesign>() {
                 "勾选应用不走代理（已勾 ${store.accessControlPackages.size} 个）"
         }
 
+        val subscriptionDiag = if (active != null && active.imported) {
+            withContext(Dispatchers.IO) {
+                try {
+                    val all = withProfile { queryAll() }.filter { it.imported }
+                    var total = 0
+                    val pairs = mutableListOf<Pair<String, String>>()
+                    for (profile in all) {
+                        val data = parseOfflineProxies(
+                            importedDir.resolve(profile.uuid.toString()).resolve("config.yaml")
+                        )
+                        if (data != null) {
+                            total += data.proxyTypes.size
+                            data.proxyTypes.forEach { (n, t) -> pairs.add(n to t) }
+                        }
+                    }
+                    val dup = duplicateNodeCount(pairs)
+                    "订阅文件：可读，共 " + all.size + " 个配置、" + total + " 个节点" +
+                        if (dup > 0) "，其中同名同类型重复 " + dup + " 个（聚合页已标注配置，不影响使用）" else "，无重复节点"
+                } catch (e: Exception) {
+                    "订阅文件：读取失败，先去配置页更新订阅"
+                }
+            }
+        } else "订阅文件：无"
         val text = buildString {
             appendLine("订阅导入：" + if (active?.imported == true) "正常" else "异常，还没导入订阅，先去配置页导入")
+            appendLine(subscriptionDiag)
+            appendLine("规则命中：内核未提供实时命中查询，无法核实；自定义规则在首页「自定义规则」查看")
             appendLine("当前配置：" + (active?.name ?: "无"))
             appendLine("选中节点：" + (selectedNode ?: "未保存选择（启动后按配置默认节点）") + "，测速结果未测（进代理页点测速）")
             appendLine("VPN 运行：" + if (clashRunning) "正常，正在运行" else "未启动，点首页连接按钮启动")
@@ -213,12 +249,205 @@ class MainActivity : BaseActivity<MainDesign>() {
             null
         }
         setNodeInfo(info)
+
+        // 订阅更新可能覆盖自定义规则标记，缺失时自动重新注入
+        if (active != null && active.imported && storedRules().isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                try {
+                    val file = importedDir.resolve(active.uuid.toString()).resolve("config.yaml")
+                    val yaml = file.readText()
+                    if (!yaml.contains(RULE_MARKER_BEGIN)) {
+                        file.writeText(injectCustomRules(yaml, storedRules()))
+                    }
+                } catch (e: Exception) {
+                    // 注入失败不影响主流程，规则页可手动重新应用
+                }
+            }
+        }
     }
 
     private suspend fun MainDesign.fetchTraffic() {
-        withClash {
-            setForwarded(queryTrafficTotal())
+        val total = withClash { queryTrafficTotal() }
+        setForwarded(total)
+        recordTraffic(total)
+    }
+
+    private fun v1Prefs() = getSharedPreferences("xiaoji_v1", MODE_PRIVATE)
+
+    private fun recordTraffic(sessionTotal: Long) {
+        val prefs = v1Prefs()
+        val book = TrafficBook(
+            prefs.getString("t_day_key", "") ?: "",
+            prefs.getLong("t_day", 0),
+            prefs.getString("t_month_key", "") ?: "",
+            prefs.getLong("t_month", 0),
+            prefs.getLong("t_last", 0),
+        )
+        val now = Date()
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now)
+        val month = SimpleDateFormat("yyyy-MM", Locale.US).format(now)
+        val next = accumulateTraffic(book, sessionTotal, today, month)
+        prefs.edit()
+            .putString("t_day_key", next.dayKey).putLong("t_day", next.dayBytes)
+            .putString("t_month_key", next.monthKey).putLong("t_month", next.monthBytes)
+            .putLong("t_last", next.lastSessionTotal)
+            .apply()
+    }
+
+    private fun showTrafficStats() {
+        val prefs = v1Prefs()
+        val now = Date()
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now)
+        val month = SimpleDateFormat("yyyy-MM", Locale.US).format(now)
+        val day = if (prefs.getString("t_day_key", "") == today) prefs.getLong("t_day", 0) else 0
+        val mon = if (prefs.getString("t_month_key", "") == month) prefs.getLong("t_month", 0) else 0
+        val max = maxOf(day, mon, 1)
+        val subscriptionDiag = if (active != null && active.imported) {
+            withContext(Dispatchers.IO) {
+                try {
+                    val all = withProfile { queryAll() }.filter { it.imported }
+                    var total = 0
+                    val pairs = mutableListOf<Pair<String, String>>()
+                    for (profile in all) {
+                        val data = parseOfflineProxies(
+                            importedDir.resolve(profile.uuid.toString()).resolve("config.yaml")
+                        )
+                        if (data != null) {
+                            total += data.proxyTypes.size
+                            data.proxyTypes.forEach { (n, t) -> pairs.add(n to t) }
+                        }
+                    }
+                    val dup = duplicateNodeCount(pairs)
+                    "订阅文件：可读，共 " + all.size + " 个配置、" + total + " 个节点" +
+                        if (dup > 0) "，其中同名同类型重复 " + dup + " 个（聚合页已标注配置，不影响使用）" else "，无重复节点"
+                } catch (e: Exception) {
+                    "订阅文件：读取失败，先去配置页更新订阅"
+                }
+            }
+        } else "订阅文件：无"
+        val text = buildString {
+            appendLine("今日用量：" + formatBytesHuman(day))
+            appendLine(trafficBar(day, max))
+            appendLine("本月用量：" + formatBytesHuman(mon))
+            appendLine(trafficBar(mon, max))
+            appendLine()
+            appendLine("说明：本机累计统计，只算小吉加速转发流量；按 App 排行内核拿不到数据，不编造。清数据会清零。")
         }
+        AlertDialog.Builder(this)
+            .setTitle("流量统计")
+            .setMessage(text)
+            .setPositiveButton("知道了", null)
+            .show()
+    }
+
+    private fun storedRules(): MutableList<String> =
+        (v1Prefs().getString("custom_rules", "") ?: "")
+            .lines().filter { it.isNotBlank() }.toMutableList()
+
+    private fun saveRules(rules: List<String>) {
+        v1Prefs().edit().putString("custom_rules", rules.joinToString("\n")).apply()
+    }
+
+    private suspend fun applyCustomRules(): String {
+        val active = withProfile { queryActive() }
+            ?: return "还没导入订阅，先去配置页导入，再回来加规则"
+        if (!active.imported) return "当前配置还没导入完成，先去配置页导入"
+        val file = importedDir.resolve(active.uuid.toString()).resolve("config.yaml")
+        return withContext(Dispatchers.IO) {
+            try {
+                val yaml = file.readText()
+                file.writeText(injectCustomRules(yaml, storedRules()))
+                "已写入当前配置「" + active.name + "」规则最前面，断开重连后生效。订阅更新后若被覆盖，回来点一次重新应用即可。"
+            } catch (e: Exception) {
+                "写入失败：" + (e.message ?: "未知错误") + "，原配置未改动"
+            }
+        }
+    }
+
+    private suspend fun showCustomRules() {
+        val rules = storedRules()
+        val items = if (rules.isEmpty()) arrayOf("还没有自定义规则，点下方添加")
+            else rules.toTypedArray()
+        withContext(Dispatchers.Main) {
+            AlertDialog.Builder(this@MainActivity)
+                .setTitle("自定义规则（点一条可删除）")
+                .setItems(items) { _, which ->
+                    if (rules.isNotEmpty()) {
+                        val removed = rules.removeAt(which)
+                        saveRules(rules)
+                        launch {
+                            val msg = applyCustomRules()
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(this@MainActivity, "已删除 $removed\n$msg", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                }
+                .setPositiveButton("添加规则") { _, _ -> addCustomRule() }
+                .setNeutralButton("重新应用") { _, _ ->
+                    launch {
+                        val msg = applyCustomRules()
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+                .setNegativeButton("关闭", null)
+                .show()
+        }
+    }
+
+    private fun addCustomRule() {
+        val input = EditText(this).apply {
+            hint = "域名或 IP，例如 example.com"
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("添加规则：填域名或 IP")
+            .setView(input)
+            .setPositiveButton("下一步") { _, _ ->
+                val raw = input.text.toString()
+                val error = validateRuleInput(raw)
+                if (error != null) {
+                    Toast.makeText(this, error, Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val labels = RuleAction.values().map { it.label }.toTypedArray()
+                AlertDialog.Builder(this)
+                    .setTitle(raw.trim() + " 怎么走？")
+                    .setItems(labels) { _, which ->
+                        val rule = buildRule(raw, RuleAction.values()[which])
+                        val rules = storedRules()
+                        if (rule !in rules) rules.add(rule)
+                        saveRules(rules)
+                        launch {
+                            val msg = applyCustomRules()
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(this@MainActivity, "已添加 $rule\n$msg", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                    .show()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun showDisplayOptions() {
+        val scales = listOf("跟随系统" to 0f, "大一号" to 1.15f, "特大" to 1.3f)
+        val current = v1Prefs().getFloat("font_scale", 0f)
+        val items = scales.map {
+            (if (it.second == current) "● " else "○ ") + it.first
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("显示与小部件")
+            .setMessage("深色模式：设置 → 应用设置 → 深色模式（跟随系统/常开/常关）。\n快捷磁贴：下拉通知栏编辑磁贴，添加「小吉加速」。\n桌面小部件：长按桌面空白处 → 小部件 → 小吉加速，一键开关。\n大字体在下方选，选完自动刷新界面。")
+            .setItems(items) { _, which ->
+                v1Prefs().edit().putFloat("font_scale", scales[which].second).apply()
+                recreate()
+            }
+            .setNegativeButton("关闭", null)
+            .show()
     }
 
     private suspend fun MainDesign.startClash() {
@@ -272,6 +501,32 @@ class MainActivity : BaseActivity<MainDesign>() {
             }
         }
         setupShortcuts()
+        registerNetworkToast()
+    }
+
+    private var lastNetwork: android.net.Network? = null
+
+    private fun registerNetworkToast() {
+        try {
+            val cm = getSystemService(ConnectivityManager::class.java) ?: return
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) {
+                    val previous = lastNetwork
+                    lastNetwork = network
+                    if (previous != null && previous != network && clashRunning) {
+                        runOnUiThread {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "网络已切换，小吉加速自动恢复连接中",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                }
+            })
+        } catch (e: Exception) {
+            // 注册失败不影响使用，内核自身有网络监听恢复
+        }
     }
 
     private fun setupShortcuts() {

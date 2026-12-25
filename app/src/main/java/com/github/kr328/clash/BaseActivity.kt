@@ -3,6 +3,7 @@ package com.github.kr328.clash
 import android.app.ActivityManager
 import android.content.res.Configuration
 import android.os.Build
+import android.content.Context
 import android.os.Bundle
 import android.view.View
 import androidx.activity.result.contract.ActivityResultContract
@@ -55,6 +56,18 @@ abstract class BaseActivity<D : Design<*>> : AppCompatActivity(),
     private var deferRunning = false
     private val nextRequestKey = AtomicInteger(0)
     private var dayNight: DayNight = DayNight.Day
+
+    override fun attachBaseContext(newBase: Context) {
+        val scale = newBase.getSharedPreferences("xiaoji_v1", MODE_PRIVATE)
+            .getFloat("font_scale", 0f)
+        if (scale > 0f) {
+            val config = Configuration(newBase.resources.configuration)
+            config.fontScale = scale
+            super.attachBaseContext(newBase.createConfigurationContext(config))
+        } else {
+            super.attachBaseContext(newBase)
+        }
+    }
 
     protected abstract suspend fun main()
 
