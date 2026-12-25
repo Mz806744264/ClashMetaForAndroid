@@ -67,7 +67,7 @@
                             android:layout_width="@dimen/main_logo_size"
                             android:layout_height="@dimen/main_logo_size"
                             android:layout_gravity="center"
-                            android:background="@drawable/ic_clash" />
+                            android:background="@drawable/ic_xiaoji_logo" />
                     </FrameLayout>
 
                     <TextView
@@ -95,9 +95,8 @@
                     android:layout_height="wrap_content"
                     android:layout_marginVertical="@dimen/main_card_margin_vertical"
                     android:onClick="@{() -> self.request(Request.OpenProxy)}"
-                    android:visibility="@{clashRunning ? View.VISIBLE : View.GONE}"
                     app:icon="@drawable/ic_baseline_apps"
-                    app:subtext="@{mode}"
+                    app:subtext="@{clashRunning ? mode : `未启动也可看节点选节点 · 全部订阅`}"
                     app:text="@string/proxy" />
 
                 <com.github.kr328.clash.design.view.LargeActionCard
