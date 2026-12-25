@@ -28,6 +28,9 @@ import com.github.kr328.clash.util.startClashService
 import com.github.kr328.clash.util.stopClashService
 import com.github.kr328.clash.util.withClash
 import com.github.kr328.clash.util.withProfile
+import com.github.kr328.clash.core.model.ProxySort
+import com.github.kr328.clash.service.util.importedDir
+import com.github.kr328.clash.util.parseOfflineProxies
 import com.github.kr328.clash.core.bridge.*
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.selects.select
@@ -85,6 +88,8 @@ class MainActivity : BaseActivity<MainDesign>() {
                             design.showAbout(queryAppVersionName())
                         MainDesign.Request.OpenDiagnostics ->
                             showDiagnostics()
+                        MainDesign.Request.OpenAccessControl ->
+                            startActivity(AccessControlActivity::class.intent)
                     }
                 }
                 if (clashRunning) {
@@ -174,9 +179,40 @@ class MainActivity : BaseActivity<MainDesign>() {
         setMode(state.mode)
         setHasProviders(providers.isNotEmpty())
 
-        withProfile {
-            setProfileName(queryActive()?.name)
+        val active = withProfile { queryActive() }
+        setProfileName(active?.name)
+
+        // 代理卡副标题：已连接显示当前节点+延迟（拿不到标未测），未连接显示离线节点总数
+        val info = try {
+            if (clashRunning) {
+                val names = withClash { queryProxyGroupNames(true) }
+                var found: String? = null
+                for (name in names) {
+                    val group = withClash { queryProxyGroup(name, ProxySort.Default) }
+                    if (group.type.equals("Selector", true) && group.now.isNotEmpty()) {
+                        val delay = group.proxies.firstOrNull { it.name == group.now }?.delay ?: 0
+                        found = "当前节点：" + group.now +
+                            if (delay > 0) " · 延迟 ${delay}ms" else " · 延迟未测（进代理页测速）"
+                        break
+                    }
+                }
+                found
+            } else if (active != null && active.imported) {
+                val data = withContext(Dispatchers.IO) {
+                    parseOfflineProxies(
+                        importedDir.resolve(active.uuid.toString()).resolve("config.yaml")
+                    )
+                }
+                val count = data?.proxyTypes?.size ?: 0
+                if (count > 0) "未启动也可看节点选节点 · 共 $count 个节点"
+                else "未启动也可看节点选节点 · 全部订阅"
+            } else {
+                "未启动也可看节点选节点 · 全部订阅"
+            }
+        } catch (e: Exception) {
+            null
         }
+        setNodeInfo(info)
     }
 
     private suspend fun MainDesign.fetchTraffic() {

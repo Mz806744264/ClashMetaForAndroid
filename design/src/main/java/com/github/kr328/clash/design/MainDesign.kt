@@ -24,6 +24,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         OpenHelp,
         OpenAbout,
         OpenDiagnostics,
+        OpenAccessControl,
     }
 
     private val binding = DesignMainBinding
@@ -58,6 +59,12 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 TunnelState.Mode.Rule -> context.getString(R.string.rule_mode)
                 else -> context.getString(R.string.rule_mode)
             }
+        }
+    }
+
+    suspend fun setNodeInfo(info: String?) {
+        withContext(Dispatchers.Main) {
+            binding.nodeInfo = info
         }
     }
 

@@ -24,6 +24,9 @@
             name="colorClashStopped"
             type="int" />
         <variable
+            name="nodeInfo"
+            type="String" />
+        <variable
             name="hasProviders"
             type="boolean" />
 
@@ -96,7 +99,7 @@
                     android:layout_marginVertical="@dimen/main_card_margin_vertical"
                     android:onClick="@{() -> self.request(Request.OpenProxy)}"
                     app:icon="@drawable/ic_baseline_apps"
-                    app:subtext="@{clashRunning ? mode : `未启动也可看节点选节点 · 全部订阅`}"
+                    app:subtext="@{nodeInfo != null ? nodeInfo : mode}"
                     app:text="@string/proxy" />
 
                 <com.github.kr328.clash.design.view.LargeActionCard
@@ -122,8 +125,16 @@
                     android:layout_height="wrap_content"
                     android:layout_marginVertical="@dimen/main_label_margin_vertical"
                     android:onClick="@{() -> self.request(Request.OpenDiagnostics)}"
-                    app:icon="@drawable/ic_baseline_help_center"
+                    app:icon="@drawable/ic_baseline_flash_on"
                     app:text="一键诊断" />
+
+                <com.github.kr328.clash.design.view.LargeActionLabel
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginVertical="@dimen/main_label_margin_vertical"
+                    android:onClick="@{() -> self.request(Request.OpenAccessControl)}"
+                    app:icon="@drawable/ic_baseline_extension"
+                    app:text="分应用（选哪些应用走代理）" />
 
                 <com.github.kr328.clash.design.view.LargeActionLabel
                     android:layout_width="match_parent"
