@@ -71,3 +71,9 @@ afterEvaluate {
 tasks.getByName("clean", type = Delete::class) {
     delete(file(geoFilesDownloadDir))
 }
+// 自检验收：出包前先跑纯逻辑单元测试，测试不过不出包
+afterEvaluate {
+    tasks.matching { it.name == "assembleAlphaRelease" }.configureEach {
+        dependsOn(":design:testAlphaDebugUnitTest", ":app:testAlphaDebugUnitTest")
+    }
+}
