@@ -326,7 +326,7 @@ fun parseOfflineProxiesDetailed(file: File): OfflineParseResult {
     collectProviderCache(file.parentFile ?: File("."), proxyTypes)
 
     // 分组 use: provider 展开：缓存里有节点就把没进分组的补进对应组
-    var groups = raw.groups
+    var groups: List<OfflineGroup> = raw.groups
     if (raw.groupUses.isNotEmpty() && proxyTypes.isNotEmpty()) {
         val usedNames = raw.groupUses.map { it.first }.toSet()
         groups = groups.map { group ->
