@@ -31,6 +31,7 @@ import com.github.kr328.clash.util.withProfile
 import com.github.kr328.clash.core.model.ProxySort
 import com.github.kr328.clash.service.util.importedDir
 import com.github.kr328.clash.util.parseOfflineProxies
+import com.github.kr328.clash.util.parseOfflineProxiesDetailed
 import com.github.kr328.clash.util.*
 import android.widget.EditText
 import android.widget.Toast
@@ -234,14 +235,14 @@ class MainActivity : BaseActivity<MainDesign>() {
                 }
                 found
             } else if (active != null && active.imported) {
-                val data = withContext(Dispatchers.IO) {
-                    parseOfflineProxies(
+                val result = withContext(Dispatchers.IO) {
+                    parseOfflineProxiesDetailed(
                         importedDir.resolve(active.uuid.toString()).resolve("config.yaml")
                     )
                 }
-                val count = data?.proxyTypes?.size ?: 0
+                val count = result.data?.proxyTypes?.size ?: 0
                 if (count > 0) "未启动也可看节点选节点 · 共 $count 个节点"
-                else "未启动也可看节点选节点 · 全部订阅"
+                else "节点没读到，点进来看看怎么办"
             } else {
                 "未启动也可看节点选节点 · 全部订阅"
             }

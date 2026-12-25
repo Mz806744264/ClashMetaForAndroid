@@ -12,6 +12,7 @@ import com.github.kr328.clash.service.data.SelectionDao
 import com.github.kr328.clash.service.model.Profile
 import com.github.kr328.clash.service.util.importedDir
 import com.github.kr328.clash.util.parseOfflineProxies
+import com.github.kr328.clash.util.parseOfflineProxiesDetailed
 import com.github.kr328.clash.util.withClash
 import com.github.kr328.clash.util.withProfile
 import kotlinx.coroutines.Dispatchers
@@ -146,10 +147,28 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
 
         if (offline) {
             val total = aggregate.map { it.title }.toSet().size
-            design.showOfflineBanner(
-                "未启动，仅查看和选节点，点选已保存、启动后生效；测速需启动后" +
-                    if (total > 0) " · 全部配置共 $total 个节点" else ""
-            )
+            val offlineTotal = offlineData?.proxyTypes?.size ?: 0
+            if (total == 0 && offlineTotal == 0) {
+                val reason = withContext(Dispatchers.IO) {
+                    val target = activeProfile
+                        ?: allProfiles.firstOrNull { it.imported }
+                    if (target == null) {
+                        "还没有导入订阅，先回首页去配置页导入订阅，再来看节点"
+                    } else {
+                        parseOfflineProxiesDetailed(
+                            importedDir.resolve(target.uuid.toString())
+                                .resolve("config.yaml")
+                        ).reason ?: "节点没读到，先去配置页更新订阅再试"
+                    }
+                }
+                design.showOfflineBanner("没看到节点：$reason")
+                design.showToast("没看到节点：$reason", ToastDuration.Long)
+            } else {
+                design.showOfflineBanner(
+                    "未启动，仅查看和选节点，点选已保存、启动后生效；测速需启动后" +
+                        if (total > 0) " · 全部配置共 $total 个节点" else ""
+                )
+            }
         }
         if (badProfiles.isNotEmpty()) {
             design.showToast(
