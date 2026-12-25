@@ -217,7 +217,8 @@
     <string name="compatible">兼容</string>
     <string name="format_update_provider_failure">更新 %1$s: %2$s</string>
     <string name="update_all">更新全部</string>
-    <string name="proxy_empty_tips">没有可以显示的组</string>
+    <string name="proxy_empty_tips">还没有节点，先导入订阅再回来选。</string>
+    <string name="access_control_container_hint">出境易/GBox/分身里的应用不会单独出现，勾选出境易或 GBox 本身，里面的应用会一起走代理。</string>
     <string name="reverse">反转</string>
     <string name="close">关闭</string>
     <string name="keyword">关键词</string>
