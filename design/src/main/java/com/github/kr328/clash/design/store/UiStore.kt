@@ -62,6 +62,11 @@ class UiStore(context: Context) {
         defaultValue = ""
     )
 
+    var proxyRegionFilter: String by store.string(
+        key = "proxy_region_filter",
+        defaultValue = "全部"
+    )
+
     var accessControlSort: AppInfoSort by store.enum(
         key = "access_control_sort",
         defaultValue = AppInfoSort.Label,
