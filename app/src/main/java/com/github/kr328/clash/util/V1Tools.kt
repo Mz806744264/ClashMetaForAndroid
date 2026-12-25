@@ -59,7 +59,7 @@ const val RULE_MARKER_END = "# xiaoji-custom-rules-end"
  * 找不到 rules: 段时在文件末尾新建。重复注入先清旧标记块。
  */
 fun injectCustomRules(yaml: String, rules: List<String>): String {
-    val cleaned = stripCustomRules(yaml)
+    val cleaned = stripCustomRules(healDuplicateTopKeys(yaml))
     if (rules.isEmpty()) return cleaned
     val block = buildString {
         appendLine("  $RULE_MARKER_BEGIN")

@@ -118,4 +118,36 @@ class V2ToolsTest {
         assertTrue(isRemoteNewer(200_000, 100_000))
         assertFalse(isRemoteNewer(100_000, 100_000))
     }
+
+    @Test fun allowLanExistingAndDuplicateHeal() {
+        // 已有 allow-lan：替换不追加
+        val existing = "allow-lan: false\n" + baseYaml
+        val on = injectAllowLan(existing, true)
+        assertEquals(1, on.lines().count { it.startsWith("allow-lan:") })
+        assertTrue(on.contains("allow-lan: true"))
+        // 已损坏：重复 allow-lan（截图 line1/line10）自愈保留最后一个
+        val broken = "allow-lan: false\nmixed-port: 7890\nallow-lan: true\nproxies:\n  - {name: 香港01, type: ss}\n"
+        val healed = healDuplicateTopKeys(broken)
+        assertEquals(1, healed.lines().count { it.startsWith("allow-lan:") })
+        assertTrue(healed.contains("allow-lan: true"))
+        assertTrue(healed.contains("香港01"))
+        // 引号键也认，不重复追加
+        val quoted = injectAllowLan("\"allow-lan\": false\nproxies: []\n", true)
+        assertEquals(1, quoted.lines().count { it.contains("allow-lan") })
+        assertTrue(quoted.contains("allow-lan: true"))
+        // 重复段合并不丢节点
+        val dupSection = "proxies:\n  - {name: 甲, type: ss}\nrules:\n  - MATCH,DIRECT\nproxies:\n  - {name: 乙, type: ss}\n"
+        val merged = healDuplicateTopKeys(dupSection)
+        assertEquals(1, merged.lines().count { it == "proxies:" })
+        assertTrue(merged.contains("甲") && merged.contains("乙"))
+        // 流式 proxies 注入链式不产生重复段
+        val flow = "proxies: [{name: 甲, type: ss, server: a.example.com, port: 1}]\nproxy-groups: [{name: 节点选择, type: select, proxies: [甲]}]\nrules: [MATCH,节点选择]\n"
+        val chained = injectChain(flow, ChainConfig(server = "1.2.3.4", port = 1080, frontGroup = "节点选择"))
+        assertEquals(1, chained.lines().count { it == "proxies:" })
+        assertEquals(1, chained.lines().count { it == "proxy-groups:" })
+        assertTrue(chained.contains("甲") && chained.contains("链式·落地"))
+        // 正常配置自愈不变内容
+        val normal = healDuplicateTopKeys(baseYaml)
+        assertTrue(normal.contains("香港01") && normal.contains("MATCH,节点选择"))
+    }
 }

@@ -20,6 +20,15 @@ class RegionAndProfileErrorTest {
         assertEquals("其他", Region.of("节点-01"))
         // 代码词界：普通英文词不应误判
         assertEquals("其他", Region.of("PLUS-01"))
+        // 中转节点归箭头后地区，计数随之修正
+        assertEquals("日本", Region.of("香港中转 → 日本-东京 01"))
+        assertEquals("韩国", Region.of("香港中转 → 韩国 01"))
+        assertEquals("美国", Region.of("香港中转 → 美国高速原生"))
+        assertEquals("香港", Region.of("日本中转 → 香港 01"))
+        val transit = Region.counts(listOf("香港中转 → 日本-东京", "香港中转 → 韩国01", "香港01"))
+        assertTrue(transit.contains("日本" to 1))
+        assertTrue(transit.contains("韩国" to 1))
+        assertTrue(transit.contains("香港" to 1))
     }
 
     @Test

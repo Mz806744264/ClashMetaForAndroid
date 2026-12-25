@@ -166,8 +166,8 @@ fun fetchExitInfo(): ExitInfo {
 /** 把 V2 注入（链式/广告/局域网）重新应用到配置文件，订阅更新覆盖后自愈。 */
 fun reapplyV2Injections(file: File, store: V2Store) {
     if (!file.isFile) return
-    var yaml = file.readText()
-    val before = yaml
+    var yaml = healDuplicateTopKeys(file.readText())
+    val before = file.readText()
     yaml = injectChain(yaml, store.chain())
     yaml = injectAdBlock(yaml, store.adBlock)
     yaml = injectAllowLan(yaml, store.lanShare)

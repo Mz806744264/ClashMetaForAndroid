@@ -397,10 +397,11 @@ fun parseOfflineProxiesDetailed(file: File): OfflineParseResult {
         return OfflineParseResult(null, reason, diag)
     }
 
-    val finalGroups = if (groups.isEmpty()) {
+    val dedupGroups = groups.map { it.copy(members = it.members.distinct()) }
+    val finalGroups = if (dedupGroups.isEmpty()) {
         listOf(OfflineGroup("全部节点", "select", proxyTypes.keys.toList()))
     } else {
-        groups
+        dedupGroups
     }
     return OfflineParseResult(
         OfflineProxies(finalGroups, proxyTypes, proxyTypes.size),

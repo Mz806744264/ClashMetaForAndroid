@@ -80,7 +80,11 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                     }
                 }
             }
-            entries
+            // 同一节点在多个分组出现只留一条（配置+节点名+类型去重）
+            entries.distinctBy {
+                val parts = it.name.split(SEP)
+                Triple(parts.getOrElse(0) { "" }, parts.getOrElse(2) { it.name }, it.type)
+            }
         }
         val profileNameByUuid = allProfiles.associate { it.uuid.toString() to it.name }
 
@@ -169,7 +173,8 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                     aggregateDelays[node] ?: proxy.delay else proxy.delay
                 proxy.copy(
                     title = (if (node in fav) "★ " else "") + proxy.title,
-                    subtitle = proxy.subtitle + " · " +
+                    // 副标题只留类型+干净度，避免长分组名把「未检测」截掉
+                    subtitle = proxy.type + " · " +
                         (clean?.label() ?: "干净度未检测"),
                     delay = delay
                 )

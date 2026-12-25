@@ -130,16 +130,51 @@ class AutoSwitchModule(service: Service) : Module<Unit>(service) {
             "土耳其" to listOf("土耳其", "Turkey", "Istanbul", "🇹🇷", "TR"),
         )
 
-        fun regionMatches(nodeName: String, region: String): Boolean {
-            if (region == "全部") return true
-            val words = keywords[region] ?: listOf(region)
-            return words.any { word ->
-                if (word.length == 2 && word.all { it.isLetter() }) {
-                    Regex("(?i)(?<![A-Za-z])$word(?![A-Za-z])").containsMatchIn(nodeName)
-                } else {
-                    nodeName.contains(word, ignoreCase = true)
+        /** 中转节点取箭头后段、最后出现的地区关键词判地区，与 design/Region 对齐。 */
+        fun regionOf(nodeName: String): String? {
+            val arrows = listOf("→", "->", "➜", "»", "›", "=>")
+            var segment = nodeName
+            var bestArrow = -1
+            var arrowLen = 0
+            for (a in arrows) {
+                val idx = nodeName.lastIndexOf(a)
+                if (idx > bestArrow) { bestArrow = idx; arrowLen = a.length }
+            }
+            if (bestArrow >= 0) segment = nodeName.substring(bestArrow + arrowLen)
+            return regionOfSegment(segment) ?: regionOfSegment(nodeName)
+        }
+
+        private fun regionOfSegment(text: String): String? {
+            var best: String? = null
+            var bestPos = -1
+            var bestLen = 0
+            for ((region, words) in keywords) {
+                for (word in words) {
+                    val positions = if (word.length == 2 && word.all { it.isLetter() }) {
+                        Regex("(?i)(?<![A-Za-z])$word(?![A-Za-z])")
+                            .findAll(text).map { it.range.first }.toList()
+                    } else {
+                        val list = mutableListOf<Int>()
+                        var idx = text.indexOf(word, ignoreCase = true)
+                        while (idx >= 0) {
+                            list.add(idx)
+                            idx = text.indexOf(word, idx + 1, ignoreCase = true)
+                        }
+                        list
+                    }
+                    for (pos in positions) {
+                        if (pos > bestPos || (pos == bestPos && word.length > bestLen)) {
+                            best = region; bestPos = pos; bestLen = word.length
+                        }
+                    }
                 }
             }
+            return best
+        }
+
+        fun regionMatches(nodeName: String, region: String): Boolean {
+            if (region == "全部") return true
+            return regionOf(nodeName) == region
         }
     }
 }

@@ -64,15 +64,45 @@ object Region {
     )
 
     fun of(nodeName: String): String {
-        val upper = nodeName.uppercase()
-        for ((region, code, keywords) in table) {
-            if (keywords.any { nodeName.contains(it, ignoreCase = true) }) return region
-            // 两字母代码按非字母词界匹配，避免误伤普通英文词
-            val codeRegex = Regex("""(?<![A-Z])""" + code + """(?![A-Z])""")
-            if (codeRegex.containsMatchIn(upper)) return region
-            if (code == "UK" && Regex("""(?<![A-Z])GB(?![A-Z])""").containsMatchIn(upper)) return region
+        // 中转节点取箭头后段判地区：「香港中转 → 日本-东京」归日本
+        val arrows = listOf("→", "->", "➜", "»", "›", "=>")
+        var segment = nodeName
+        var bestArrow = -1
+        var arrowLen = 0
+        for (a in arrows) {
+            val idx = nodeName.lastIndexOf(a)
+            if (idx > bestArrow) { bestArrow = idx; arrowLen = a.length }
         }
-        return OTHER
+        if (bestArrow >= 0) segment = nodeName.substring(bestArrow + arrowLen)
+        return ofSegment(segment) ?: ofSegment(nodeName) ?: OTHER
+    }
+
+    /** 取段内最后出现的地区关键词（位置最靠后者胜，同位长词胜）。 */
+    private fun ofSegment(text: String): String? {
+        val upper = text.uppercase()
+        var bestRegion: String? = null
+        var bestPos = -1
+        var bestLen = 0
+        fun consider(region: String, pos: Int, len: Int) {
+            if (pos > bestPos || (pos == bestPos && len > bestLen)) {
+                bestRegion = region; bestPos = pos; bestLen = len
+            }
+        }
+        for ((region, code, keywords) in table) {
+            for (kw in keywords) {
+                var idx = text.indexOf(kw, ignoreCase = true)
+                while (idx >= 0) {
+                    consider(region, idx, kw.length)
+                    idx = text.indexOf(kw, idx + 1, ignoreCase = true)
+                }
+            }
+            val codes = if (code == "UK") listOf(code, "GB") else listOf(code)
+            for (c in codes) {
+                Regex("""(?<![A-Z])""" + c + """(?![A-Z])""").findAll(upper)
+                    .forEach { consider(region, it.range.first, c.length) }
+            }
+        }
+        return bestRegion
     }
 
     fun counts(nodeNames: Collection<String>): List<Pair<String, Int>> {
