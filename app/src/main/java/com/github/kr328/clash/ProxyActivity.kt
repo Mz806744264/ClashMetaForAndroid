@@ -212,7 +212,9 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                         cm?.setPrimaryClip(
                             android.content.ClipData.newPlainText("节点诊断", diag)
                         )
-                        design.showToast("诊断已复制，粘贴发给小吉", ToastDuration.Long)
+                        launch {
+                            design.showToast("诊断已复制，粘贴发给小吉", ToastDuration.Long)
+                        }
                     }
                 }
                 design.showToast("没看到节点：$reason", ToastDuration.Long)
